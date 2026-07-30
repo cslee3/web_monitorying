@@ -36,11 +36,9 @@
   td.num { text-align: right; font-variant-numeric: tabular-nums; }
   td.ctr { text-align: center; }
   tr:hover td { background: #fffde7 !important; }
-  tr.mm  td { background: #fffbe0; }      /* MM 의무대상  — 연노랑 */
-  tr.arb td { background: #eaf7ea; }      /* ARB 차익거래 — 연초록 */
-  .tag { display: inline-block; padding: 0 5px; border-radius: 2px; font-weight: bold; font-size: 10px; }
-  .tag.mm  { background: #FFFF00; color: #7a5c00; }
-  .tag.arb { background: #C6EFCE; color: #1c6b2e; }
+  tr.mm td { background: #fffbe0; }       /* MM 의무대상 — 연노랑 */
+  .tag { display: inline-block; padding: 0 5px; border-radius: 2px; font-weight: bold; font-size: 10px;
+         background: #FFFF00; color: #7a5c00; }
   a.rpt { color: #15315c; text-decoration: none; }
   a.rpt:hover { text-decoration: underline; }
   #status { padding: 40px; text-align: center; color: #888; font-size: 14px; }
@@ -59,8 +57,7 @@
   <div class="item">연도
     <select id="fYear" onchange="load()"><option value="">전체</option></select>
   </div>
-  <button id="btnMM"  onclick="toggleGubun('MM')">MM 의무</button>
-  <button id="btnARB" onclick="toggleGubun('ARB')">ARB 차익</button>
+  <button id="btnMM" onclick="toggleMM()">MM 의무대상만</button>
   <div class="item">검색
     <input id="fQ" placeholder="회사명 · 종목코드" onkeydown="if(event.key==='Enter')load()">
   </div>
@@ -96,12 +93,12 @@ const COLS = [
   ["원문URL",         "원문",       "ctr"],
 ];
 
-let gubun = "";   // "" | "MM" | "ARB"
+// MM 의무대상만 볼지 여부 (전체 ↔ MM만)
+let mmOnly = false;
 
-function toggleGubun(g) {
-  gubun = (gubun === g) ? "" : g;
-  document.getElementById("btnMM").classList.toggle("active",  gubun === "MM");
-  document.getElementById("btnARB").classList.toggle("active", gubun === "ARB");
+function toggleMM() {
+  mmOnly = !mmOnly;
+  document.getElementById("btnMM").classList.toggle("active", mmOnly);
   load();
 }
 
@@ -116,19 +113,18 @@ function render(d) {
 
   // 본문
   const html = d.rows.map(r => {
-    const g = (r["구분"] || "").toUpperCase();
-    const cls = g === "MM" ? "mm" : (g === "ARB" ? "arb" : "");
+    const isMM = (r["구분"] || "").toUpperCase() === "MM";   // MM 의무대상 여부만 구별
     const tds = COLS.map(([key, , align]) => {
       let v = r[key] ?? "";
       if (key === "원문URL")
         v = v ? `<a class="rpt" href="${esc(v)}" target="_blank">보기</a>` : "";
       else if (key === "구분")
-        v = g ? `<span class="tag ${g.toLowerCase()}">${g}</span>` : "";
+        v = isMM ? `<span class="tag">MM</span>` : "";
       else
         v = esc(v);
       return `<td class="${align}">${v}</td>`;
     }).join("");
-    return `<tr class="${cls}">${tds}</tr>`;
+    return `<tr class="${isMM ? "mm" : ""}">${tds}</tr>`;
   }).join("");
 
   document.getElementById("tbody").innerHTML = html;
@@ -148,7 +144,7 @@ async function load() {
   const y = document.getElementById("fYear").value;
   const q = document.getElementById("fQ").value.trim();
   if (y) p.set("year", y);
-  if (gubun) p.set("gubun", gubun);
+  if (mmOnly) p.set("gubun", "MM");
   if (q) p.set("q", q);
   try {
     const res = await fetch("/api/dividend?" + p.toString());
