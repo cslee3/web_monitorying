@@ -23,6 +23,8 @@ import pywintypes
 _COM_BUSY = {-2147418111, -2147417846}   # RPC_E_CALL_REJECTED, RPC_E_SERVERCALL_RETRYLATER
 
 from common import BASE_DIR, BOOK_NAME, _pct, _num, _date, _colorscale_rank, _is_xl_error
+from logger import get_logger
+log = get_logger(__name__)
 
 # ── 컬럼 정의 ──────────────────────────────────────────────────────────────
 # MM sections: B5:AA36, B38:AA40, B42:AA43
@@ -33,20 +35,20 @@ MM_COLS = [
     (2,  "LastPrice",     lambda v: _num(v, 0)),
     (3,  "Change(%)",     _pct),
     (4,  "Amt(Mil)",      lambda v: _num(v, 0)),
-    (5,  "Amt(Shr)",      lambda v: _num(v, 0)),
-    # cidx 6 = H열 차근월물 주식수 (Excel 숨김)
-    (7,  "Sprd Score",    lambda v: "" if (v is None or v == "") else (f"{int(round(float(v)*100))}%" if not _is_xl_error(v) else "")),  # I열, 정수 %
+    (5,  "Amt Shr1",      lambda v: _num(v, 0)),
+    (6,  "Amt Shr2",      lambda v: _num(v, 0)),
+    (7,  "Sprd Score",    lambda v: "" if (v is None or v == "") else ("" if _is_xl_error(v) else (f"{int(round(float(v)*100))}%" if isinstance(v, (int, float)) else str(v)))),  # I열, 정수 % (문자열이면 그대로)
     # cidx 8 = J열 Ask  (Excel 숨김)
     # cidx 9 = K열 Bid  (Excel 숨김)
     (10, "MM Spread",     lambda v: str(v) if v else ""),
-    (11, "Volume Score",  lambda v: _num(v, 2)),
-    (12, "Shares",        lambda v: _num(v, 0)),
+    (11, "Vol Score",     lambda v: _num(v, 2)),
+    (12, "△Shares",       lambda v: _num(v, 0)),
     (13, "Diff",          lambda v: _num(v, 0)),
     # cidx 14 = O열 Vol(Lots) (Excel 숨김)
     (15, "Vol(Mil)",      lambda v: _num(v, 0)),
     (16, "Delta(Shr)",    lambda v: _num(v, 0)),
     (17, "Delta(Mil)",    lambda v: _num(v, 0)),
-    (18, "Theo Price",    lambda v: _num(v, 0)),
+    (18, "Basis Ratio",   _pct),
     (19, "Theo Basis",    lambda v: _num(v, 0)),
     (20, "Ex1 B-Sp",      lambda v: _num(v, 0)),
     (21, "Ex1 S-Sp",      lambda v: _num(v, 0)),
@@ -62,11 +64,12 @@ MM_NUM_CIDX  = {c[0] for c in MM_COLS if c[0] not in (0, 1, 10)}
 MM_COL_SUBS = {
     3:  "Change (%)",
     4:  "Amount (Mil KRW)",
-    5:  "Amount (Shares)",
+    5:  "Amount Shr1",
+    6:  "Amount Shr2",
     12: "△Shares",
     15: "Volume (Mkrw)",
     16: "Delta (Shares)",
-    17: "Delta (Mil KRW)",
+    17: "Delta (Mil)",
     20: "Ex1 B-Spread",
     21: "Ex1 S-Spread",
     22: "Theo Basis",
@@ -88,24 +91,25 @@ MM_SECTIONS = [
 # IDX2 섹션 (has_header: True면 첫 번째 행을 헤더로 처리)
 # text_ci: 문자열 그대로 표시할 relative column index (숫자 포맷 제외)
 IDX2_SECTIONS = [
-    {"id": "idx1", "row_s":  3, "row_e":  9, "col_s": 30, "col_e": 36, "has_header": True,  "text_ci": {0, 1, 2}},  # AF5:AL11
+    {"id": "idx1", "row_s":  3, "row_e": 10, "col_s": 30, "col_e": 36, "has_header": True,  "text_ci": {0, 1, 2}},  # AF5:AL12 (합계 포함)
     {"id": "idx2", "row_s": 11, "row_e": 11, "col_s": 30, "col_e": 31, "has_header": False, "text_ci": {0, 1}, "empty_dash": True},  # AF13:AG13
     {"id": "idx3", "row_s": 12, "row_e": 13, "col_s": 30, "col_e": 36, "has_header": False, "text_ci": {0, 1, 2},
      "header": ["IdxCode", "IndexName", "Fund", "Delta", "Volume", "MTM PnL", "Theo PnL"]},                           # AF14:AL15
     {"id": "idx4", "row_s": 15, "row_e": 16, "col_s": 30, "col_e": 36, "has_header": False, "text_ci": {0, 1, 2},
      "header": ["IdxCode", "IndexName", "Fund", "Delta", "Volume", "MTM PnL", "Theo PnL"]},                           # AF17:AL18
-    {"id": "idx5", "row_s": 18, "row_e": 23, "col_s": 30, "col_e": 36, "has_header": True,  "text_ci": {0, 1, 2}, "colorscale": False},  # AF20:AL25
-    {"id": "idx6", "row_s": 27, "row_e": 36, "col_s": 30, "col_e": 36, "has_header": True,  "text_ci": {0, 1, 2}, "theo_pnl_rci": 5, "skip_rows": {35}},  # AF29:AL38 (row35=Excel37 빈행 스킵)
-    {"id": "idx7", "row_s": 42, "row_e": 42, "col_s": 33, "col_e": 35, "has_header": False, "text_ci": {0}, "skip_rci": {1}},  # AI44:AK44 (AJ 빈 열 스킵)
+    {"id": "idxS", "row_s": 17, "row_e": 17, "col_s": 35, "col_e": 36, "has_header": False, "text_ci": {0}},  # AK19:AL19 (Sector PnL | 값)
+    {"id": "idx5", "row_s": 18, "row_e": 25, "col_s": 30, "col_e": 36, "has_header": True,  "text_ci": {0, 1, 2}, "colorscale": False},  # AF20:AL27 (A0169000/K200 Basket 포함)
+    {"id": "idx6", "row_s": 27, "row_e": 36, "col_s": 30, "col_e": 36, "has_header": True,  "text_ci": {0, 1, 2}, "theo_pnl_rci": 5, "skip_rows": {35}, "dec4_rci": {3, 4}},  # AF29:AL38 (row35=Excel37 빈행 스킵). rci3=Vol Score,4=Sprd Score 소수4자리
+    {"id": "idx7", "row_s": 42, "row_e": 42, "col_s": 35, "col_e": 36, "has_header": False, "text_ci": {0}},  # AK44:AL44 (Expected PnL | 값)
 ]
 
 TOTAL_VALS = {"합계", "합 계", "Total", "소계"}
 
 # DB 저장 허용 시간대 (HH, MM)
 DB_SAVE_START = (9, 5)
-DB_SAVE_END   = (15, 20)
+DB_SAVE_END   = (15, 35)
 # 일별 SQL 덤프 시각 (장 마감 후)
-DB_DUMP_TIME  = (15, 30)
+DB_DUMP_TIME  = (15, 35)
 
 
 
@@ -170,6 +174,7 @@ def _read_idx2(bulk):
         skip_rci     = sec.get("skip_rci", set())
         skip_rows    = sec.get("skip_rows", set())
         empty_dash   = sec.get("empty_dash", False)
+        dec4_rci     = sec.get("dec4_rci", set())    # 소수 4자리로 표시할 rci(예: idx6 Vol/Sprd Score)
         ncol_sec     = sec["col_e"] - sec["col_s"] + 1
         has_theo     = ncol_sec == 7 and sec.get("colorscale", True)
         theo_pnl_rci = sec.get("theo_pnl_rci", _IDX2_THEO_PNL_RCI)
@@ -198,7 +203,18 @@ def _read_idx2(bulk):
                 if rci in skip_rci:
                     continue
                 raw_v = row_data[ci] if ci < len(row_data) else None
-                val   = _raw_str(raw_v) if rci in text_ci else _raw(raw_v)
+                if rci in text_ci:
+                    val = _raw_str(raw_v)
+                elif rci in dec4_rci:
+                    if isinstance(raw_v, str):
+                        val = _raw(raw_v)                # 라벨(헤더 "Vol Score"·"Avg") 그대로
+                    elif (isinstance(raw_v, (int, float)) and not isinstance(raw_v, bool)
+                          and not _is_xl_error(raw_v)):
+                        val = "-" if float(raw_v) == 0 else f"{float(raw_v):,.4f}"  # 0→"-", 그 외 소수4자리
+                    else:
+                        val = "-"                        # 없음(None/빈값)·에러 → "-"
+                else:
+                    val = _raw(raw_v)
                 if empty_dash and val == "": val = "-"
                 bg    = ""
                 if has_theo and rci == theo_pnl_rci and isinstance(raw_v, (int, float)) and not isinstance(raw_v, bool) and not _is_xl_error(raw_v):
@@ -301,10 +317,28 @@ class DashboardMonitor:
         self._full_data    = None
         self.db_save_enabled = True
         self._db_conn        = None
-        self._dumped_date    = None   # 오늘 덤프 완료한 날짜
         self._last_status_ts = 0      # 마지막 상태 출력 시각
         self._changes_since  = 0      # 마지막 상태 출력 이후 변경 건수
+        threading.Thread(target=self._dump_scheduler, daemon=True).start()
         self._read_ok        = False  # 마지막 Excel 읽기 성공 여부
+        self._running        = False  # 기본값: 중지 (터미널에서 r 입력으로 시작)
+        self._wake           = threading.Event()  # resume() 시 sleep 즉시 해제
+        self._db_err_ts      = 0.0   # 마지막 DB 에러 로그 시각 (스팸 방지)
+        self._db_ok          = False  # DB 연결 성공 여부 (status 표시용, 네트워크 I/O 없이 읽음)
+
+    # ── 모니터 시작/중지 ──────────────────────────────────────────────────
+
+    def pause(self):
+        self._running = False
+        self._push(json.dumps({"type": "monitor_paused", "mon": "ssf"}))
+
+    def resume(self):
+        self._running = True
+        self._wake.set()  # 대기 중인 sleep 즉시 해제
+        self._push(json.dumps({"type": "monitor_resumed", "mon": "ssf"}))
+
+    def is_running(self):
+        return self._running
 
     def add_client(self):
         q = Queue(maxsize=200)
@@ -326,17 +360,35 @@ class DashboardMonitor:
         return self.db_save_enabled
 
     def _get_db_conn(self):
+        import socket
         import mysql.connector
         from db_manager import DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME
-        try:
-            if self._db_conn and self._db_conn.is_connected():
+
+        # 기존 연결 상태 확인 (is_connected가 내부 에러 낼 수 있으므로 통째로 방어)
+        if self._db_conn is not None:
+            try:
+                self._db_conn.ping(reconnect=False)
                 return self._db_conn
+            except Exception:
+                try: self._db_conn.close()
+                except Exception: pass
+                self._db_conn = None
+
+        # 포트 열려있는지 먼저 확인 (hang 방지)
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            s.settimeout(2)
+            s.connect((DB_HOST, DB_PORT))
+            s.close()
         except Exception:
-            pass
+            raise ConnectionError(f"MySQL 미연결 ({DB_HOST}:{DB_PORT})")
+
         self._db_conn = mysql.connector.connect(
             host=DB_HOST, port=DB_PORT,
             user=DB_USER, password=DB_PASSWORD,
             database=DB_NAME, charset="utf8mb4",
+            connection_timeout=3,
+            ssl_disabled=True,
         )
         return self._db_conn
 
@@ -369,6 +421,7 @@ class DashboardMonitor:
                 _r(row, 3),
                 _r(row, 4),
                 _r(row, 5),
+                _r(row, 6),
                 _r(row, 7),   # sprd_score (I열)
                 row.get("10", {}).get("v") or None,
                 _r(row, 11),  # vol_score
@@ -395,36 +448,89 @@ class DashboardMonitor:
             cur  = conn.cursor()
             cur.executemany("""
                 INSERT IGNORE INTO ssf_history
-                (ts, stock, stock_name, last_price, change_pct, amt_mil, amt_shr,
+                (ts, stock, stock_name, last_price, change_pct, amt_mil, amt_shr1, amt_shr2,
                  sprd_score, mm_spread, vol_score, shares, diff, vol_mil,
                  delta_shr, delta_mil, theo_price, theo_basis,
                  ex1_bsp, ex1_ssp, ex2_basis, ex2_bsp, ex2_ssp, mtm_pnl, theo_pnl)
-                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
             """, rows_to_insert)
             conn.commit()
             cur.close()
-            print(f"[ssf_monitor] db saved {len(rows_to_insert)} rows  ts={ts:.3f}")
+            self._db_ok = True
+            log.info(f"db saved {len(rows_to_insert)} rows  ts={ts:.3f}")
         except Exception as e:
-            print(f"[ssf_monitor] db save error: {e}")
+            self._db_ok = False
+            now = time.time()
+            if now - self._db_err_ts >= 60:
+                log.error(f"db save error: {e}")
+                self._db_err_ts = now
             self._db_conn = None
+
+    def _dump_scheduler(self):
+        """매일 DB_DUMP_TIME에 _dump_and_cleanup 실행."""
+        while True:
+            now   = datetime.datetime.now()
+            target = now.replace(hour=DB_DUMP_TIME[0], minute=DB_DUMP_TIME[1],
+                                 second=0, microsecond=0)
+            if now >= target:
+                target += datetime.timedelta(days=1)
+            wait_sec = (target - now).total_seconds()
+            time.sleep(wait_sec)
+            dump_date = datetime.datetime.now().date()
+            log.warning(f"dump 스케줄 실행 ({dump_date})")
+            self._dump_and_cleanup(dump_date)
+
+    def _new_db_conn(self):
+        """덤프 전용 독립 커넥션 (공유 _db_conn 사용 안 함)."""
+        import socket
+        import mysql.connector
+        from db_manager import DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            s.settimeout(2)
+            s.connect((DB_HOST, DB_PORT))
+            s.close()
+        except Exception:
+            raise ConnectionError(f"MySQL 미연결 ({DB_HOST}:{DB_PORT})")
+        return mysql.connector.connect(
+            host=DB_HOST, port=DB_PORT,
+            user=DB_USER, password=DB_PASSWORD,
+            database=DB_NAME, charset="utf8mb4",
+            connection_timeout=3,
+            ssl_disabled=True,
+        )
 
     def _dump_and_cleanup(self, dump_date):
         """당일 ssf_history 데이터를 SQL 파일로 덤프하고 DB에서 삭제."""
+        log.warning(f"dump 시작 ({dump_date})")
         day_start = datetime.datetime.combine(dump_date, datetime.time.min).timestamp()
         day_end   = datetime.datetime.combine(
             dump_date + datetime.timedelta(days=1), datetime.time.min
         ).timestamp()
 
-        fname = os.path.join(BASE_DIR, f"ssf_history_{dump_date.strftime('%Y%m%d')}.sql")
+        dump_dir = os.path.join(BASE_DIR, "ssf_history")
+        os.makedirs(dump_dir, exist_ok=True)
+        base  = f"ssf_history_{dump_date.strftime('%Y%m%d')}"
+        fname = os.path.join(dump_dir, f"{base}.sql")
+        if os.path.exists(fname):
+            n = 1
+            while os.path.exists(os.path.join(dump_dir, f"{base}_{n}.sql")):
+                n += 1
+            fname = os.path.join(dump_dir, f"{base}_{n}.sql")
+
+        conn = None
         try:
-            conn = self._get_db_conn()
+            log.warning("dump: DB 연결 중...")
+            conn = self._new_db_conn()
             cur  = conn.cursor()
+            log.warning("dump: SELECT 실행 중...")
             cur.execute(
                 "SELECT * FROM ssf_history WHERE ts >= %s AND ts < %s ORDER BY ts",
                 (day_start, day_end),
             )
             rows = cur.fetchall()
             cols = [d[0] for d in cur.description]
+            log.warning(f"dump: {len(rows)} rows 조회 완료")
 
             if rows:
                 def _sql_val(v):
@@ -433,6 +539,7 @@ class DashboardMonitor:
                     return str(v)
 
                 col_str = ", ".join(cols)
+                log.warning(f"dump: SQL 파일 작성 중 → {fname}")
                 with open(fname, "w", encoding="utf-8") as f:
                     f.write(f"-- ssf_history {dump_date}  ({len(rows)} rows)\n")
                     f.write(f"INSERT INTO ssf_history ({col_str}) VALUES\n")
@@ -442,22 +549,33 @@ class DashboardMonitor:
                     ]
                     f.write(",\n".join(lines) + ";\n")
 
+                log.warning("dump: DB DELETE 중...")
                 cur.execute(
                     "DELETE FROM ssf_history WHERE ts >= %s AND ts < %s",
                     (day_start, day_end),
                 )
                 conn.commit()
-                print(f"[ssf_monitor] dumped {len(rows)} rows → {fname}, DB 정리 완료")
+                log.warning(f"dumped {len(rows)} rows → {fname}, DB 정리 완료")
             else:
-                print(f"[ssf_monitor] dump 대상 없음 ({dump_date})")
+                log.warning(f"dump 대상 없음 ({dump_date})")
 
             cur.close()
         except Exception as e:
-            print(f"[ssf_monitor] dump error: {e}")
-            self._db_conn = None
+            log.error(f"dump error: {e}")
+        finally:
+            if conn is not None:
+                try: conn.close()
+                except Exception: pass
 
         # 스냅샷 HTML 아카이브 저장
         self._archive_html(dump_date)
+
+        # 로그 아카이브 (log/archive/web_monitor_YYYYMMDD.log)
+        try:
+            import logger as _logger_mod
+            _logger_mod.archive_log(dump_date)
+        except Exception as e:
+            log.error(f"log archive error: {e}")
 
     def _archive_html(self, dump_date):
         """ssf_mm / ssf_mm2 / sso_mm 스냅샷을 archive/ 폴더에 날짜 접미사로 저장."""
@@ -465,13 +583,31 @@ class DashboardMonitor:
         archive_dir = os.path.join(BASE_DIR, "archive")
         os.makedirs(archive_dir, exist_ok=True)
         date_str = dump_date.strftime("%Y%m%d")
+
+        # 메모리에 캐시된 데이터 우선 사용 (COM 재호출·스레드 충돌 방지)
+        with self._full_lock:
+            ssf_data = self._full_data
+        with reader_sso.monitor._full_lock:
+            sso_data = reader_sso.monitor._full_data
+
         try:
-            generate_html(os.path.join(archive_dir, f"ssf_mm_{date_str}.html"), open_browser=False)
-            generate_html_idx(os.path.join(archive_dir, f"ssf_mm2_{date_str}.html"), open_browser=False)
-            reader_sso.generate_html(os.path.join(archive_dir, f"sso_mm_{date_str}.html"), open_browser=False)
-            print(f"[ssf_monitor] archive saved → ssf_mm_{date_str}.html, ssf_mm2_{date_str}.html, sso_mm_{date_str}.html")
+            generate_html(os.path.join(archive_dir, f"ssf_mm_{date_str}.html"),
+                          open_browser=False, _data=ssf_data)
+            generate_html_idx(os.path.join(archive_dir, f"ssf_mm2_{date_str}.html"),
+                              open_browser=False, _data=ssf_data)
+            reader_sso.generate_html(os.path.join(archive_dir, f"sso_mm_{date_str}.html"),
+                                     open_browser=False, _data=sso_data)
+            log.warning(f"archive saved → ssf_mm_{date_str}.html, ssf_mm2_{date_str}.html, sso_mm_{date_str}.html")
         except Exception as e:
-            print(f"[ssf_monitor] archive error: {e}")
+            log.error(f"archive error: {e}")
+
+    def _refresh_db_ok(self):
+        """DB 연결 가능 여부를 확인해 _db_ok 플래그 업데이트 (별도 스레드에서 호출)."""
+        try:
+            self._get_db_conn()
+            self._db_ok = True
+        except Exception:
+            self._db_ok = False
 
     def _print_status(self):
         now_str = datetime.datetime.now().strftime("%H:%M:%S")
@@ -482,20 +618,14 @@ class DashboardMonitor:
         if not self._read_ok:
             issues.append("Excel 읽기 실패")
 
-        # DB 상태
+        # DB 상태 (_db_ok 플래그만 읽음 — 네트워크 I/O 없음)
         if not self.db_save_enabled:
-            db_str = "DB:OFF(nosave)"
+            db_str = "DB:OFF"
+        elif self._db_ok:
+            db_str = "DB:OK"
         else:
-            try:
-                conn = self._get_db_conn()
-                db_ok = conn.is_connected()
-            except Exception:
-                db_ok = False
-            if db_ok:
-                db_str = "DB:OK"
-            else:
-                db_str = "DB:ERR ⚠"
-                issues.append("MySQL 연결 안됨")
+            db_str = "DB:ERR ⚠"
+            issues.append("MySQL 연결 안됨")
 
         # SSE 클라이언트 수
         with self._clients_lock:
@@ -514,8 +644,9 @@ class DashboardMonitor:
         changes = self._changes_since
         self._changes_since = 0
 
-        status = "OK" if not issues else " / ".join(issues)
-        print(f"[status] {now_str} | {xl_str} | {db_str} | 클라이언트:{n_clients} | 변경:{changes}건/30s{load_str} | {status}")
+        run_str = "SSF:실행중" if self._running else "SSF:중지"
+        status  = "OK" if not issues else " / ".join(issues)
+        log.info(f"{run_str} | {xl_str} | {db_str} | 클라이언트:{n_clients} | 변경:{changes}건/30s{load_str} | {status}")
 
     def _push(self, payload_str):
         with self._clients_lock:
@@ -526,21 +657,66 @@ class DashboardMonitor:
             for q in dead:
                 self._clients.remove(q)
 
-    def _get_ws(self):
-        path = os.path.join(BASE_DIR, BOOK_NAME)
-        try:
-            com_wb = win32com.client.GetObject(path)
-            return com_wb.Sheets("DashBoard")
-        except Exception:
-            pass
-        xl = win32com.client.Dispatch("Excel.Application")
-        xl.Visible = True
-        com_wb = xl.Workbooks.Open(path)
-        return com_wb.Sheets("DashBoard")
+    def _get_xl_ws(self):
+        """실행 중인 Excel에서 BOOK_NAME 워크북을 이름으로 찾아 (xl, ws) 반환.
+        GetObject(path) 대신 GetActiveObject 사용 — OneDrive 경로 불일치 문제 회피.
+        """
+        xl = win32com.client.GetActiveObject("Excel.Application")
+        for i in range(1, xl.Workbooks.Count + 1):
+            wb = xl.Workbooks.Item(i)
+            if wb.Name == BOOK_NAME:
+                return xl, wb.Sheets("DashBoard")
+        raise RuntimeError(f"'{BOOK_NAME}' 파일이 Excel에서 열려있지 않음")
 
     def _read_full(self, ws):
         # B2:AL44 단일 COM 호출 — 헤더·MM·IDX 전 영역 커버
         bulk = ws.Range("B2:AL44").Value
+
+        # 실시간 셀(장중 갱신) — bulk[행-2][열-2] (B2=bulk[0][0])
+        def _cell(r, c):
+            return bulk[r][c] if len(bulk) > r and len(bulk[r]) > c else None
+        def _valid(x):
+            # 숫자만 통과; Excel 오류값(#N/A·#VALUE!·#REF! 등 CVErr ≈ ±2.1468e9)은 쓰레기로 간주 → None
+            if not isinstance(x, (int, float)) or isinstance(x, bool):
+                return None
+            return None if abs(x) >= 2_000_000_000 else x
+        def _f2(x):
+            v = _valid(x)
+            return round(float(v), 2) if v is not None else None
+        def _fi(x):   # 정수(음수 가능)
+            v = _valid(x)
+            return int(round(v)) if v is not None else None
+        eval_latest = _f2(_cell(41, 36))   # AL43 = Outstanding Market Value(실시간)
+        book_latest = _f2(_cell(40, 36))   # AL42 = Outstanding Book Value(실시간)
+        # 종목 Basis/Spread(정수, AF열) + Ratio(소수, AG열) — Global MM 실시간 엑셀
+        hy_basis   = _fi(_cell(36, 30))    # AF38 = SK Hynix Basis
+        hy_bratio  = _fi(_cell(36, 31))    # AG38 = SK Hynix Basis Ratio
+        hy_spread  = _fi(_cell(40, 30))    # AF42 = SK Hynix Spread
+        hy_sratio  = _fi(_cell(40, 31))    # AG42 = SK Hynix Spread Ratio
+        sec_basis  = _fi(_cell(37, 30))    # AF39 = SEC Basis
+        sec_bratio = _fi(_cell(37, 31))    # AG39 = SEC Basis Ratio
+        sec_spread = _fi(_cell(41, 30))    # AF43 = SEC Spread
+        sec_sratio = _fi(_cell(41, 31))    # AG43 = SEC Spread Ratio
+
+        # 최신값 유지 — 소스 셀이 일시적으로 비면(None) 직전 값 보존(세션 메모리, 전 클라이언트 공유)
+        if not hasattr(self, "_last_quote"):
+            self._last_quote = {}
+        _cache = self._last_quote
+        def _hold(k, v):
+            if v is not None:
+                _cache[k] = v
+                return v
+            return _cache.get(k)
+        eval_latest = _hold("eval_latest", eval_latest)
+        book_latest = _hold("book_latest", book_latest)
+        hy_basis   = _hold("hy_basis", hy_basis)
+        hy_bratio  = _hold("hy_bratio", hy_bratio)
+        hy_spread  = _hold("hy_spread", hy_spread)
+        hy_sratio  = _hold("hy_sratio", hy_sratio)
+        sec_basis  = _hold("sec_basis", sec_basis)
+        sec_bratio = _hold("sec_bratio", sec_bratio)
+        sec_spread = _hold("sec_spread", sec_spread)
+        sec_sratio = _hold("sec_sratio", sec_sratio)
 
         header = {
             "base_date": _date(bulk[0][1]),   # C2
@@ -550,6 +726,11 @@ class DashboardMonitor:
             "exp2":      _date(bulk[1][7]),   # I3
             "u2": _raw(bulk[0][19]), "v2": _raw(bulk[0][20]),  # U2, V2
             "u3": _raw(bulk[1][19]), "v3": _raw(bulk[1][20]),  # U3, V3
+            "eval_latest": eval_latest,       # AL43 — Outstanding Market Value(실시간)
+            "book_latest": book_latest,       # AL42 — Outstanding Book Value(실시간)
+            # 종목 Basis/Ratio/Spread/Ratio (실시간)
+            "hy_basis": hy_basis, "hy_bratio": hy_bratio, "hy_spread": hy_spread, "hy_sratio": hy_sratio,
+            "sec_basis": sec_basis, "sec_bratio": sec_bratio, "sec_spread": sec_spread, "sec_sratio": sec_sratio,
         }
 
         mm_sections  = _read_mm(bulk)
@@ -566,12 +747,37 @@ class DashboardMonitor:
         pythoncom.CoInitialize()
         prev_data = None
         ws        = None
+        xl        = None
+        _last_db_save = 0.0   # DB 저장은 루프속도와 무관하게 ~1초 간격 유지
+        _save_thread  = None  # 직전 저장 스레드 — 겹침 방지용
+        # ── 루프 타이밍 진단 누적 (30초마다 요약 로그) ──
+        _lp_n = _lp_sum = _lp_max = 0.0     # 루프 전체 소요
+        _com_n = _com_sum = _com_max = 0.0  # COM read 소요
+        _push_max = 0.0                     # SSE push 소요
 
         while True:
+            if not self._running:
+                if ws is not None:
+                    ws        = None   # COM 참조 해제
+                    xl        = None
+                    prev_data = None
+                    self._read_ok = False
+                self._wake.wait(timeout=0.5)
+                self._wake.clear()
+                continue
+
+            _loop_t0 = time.time()
             try:
                 if ws is None:
-                    ws = self._get_ws()
-                data    = self._read_full(ws)
+                    xl, ws = self._get_xl_ws()
+
+                _t0  = time.time()
+                data = self._read_full(ws)
+                _dt  = time.time() - _t0
+                _com_n += 1; _com_sum += _dt
+                if _dt > _com_max: _com_max = _dt
+                if _dt > 0.5:
+                    log.warning(f"COM read slow: {_dt:.2f}s")
                 self._read_ok = True
                 now_str = datetime.datetime.now().strftime("%H:%M:%S")
 
@@ -579,12 +785,10 @@ class DashboardMonitor:
                     with self._full_lock:
                         self._full_data = data
                     prev_data = data
-                    # 시작 시점이 덤프 시각 이후면 오늘 덤프 건너뜀
-                    _now = datetime.datetime.now()
-                    if (_now.hour, _now.minute) >= DB_DUMP_TIME:
-                        self._dumped_date = _now.date()
-                    print("[ssf_monitor] initial load done")
-                    time.sleep(1.0)
+                    log.warning("initial load done")
+                    threading.Thread(target=self._refresh_db_ok, daemon=True).start()
+                    self._wake.wait(timeout=1.0)
+                    self._wake.clear()
                     continue
 
                 changes = []
@@ -614,44 +818,64 @@ class DashboardMonitor:
                 data["updated"] = now_str
                 with self._full_lock:
                     self._full_data = data
-                self._push(json.dumps({"cells": changes, "updated": now_str}))
+                _pt0 = time.time()
+                self._push(json.dumps({"cells": changes, "updated": now_str, "header": data["header"]}))
+                _pd = time.time() - _pt0
+                if _pd > _push_max: _push_max = _pd
                 self._changes_since += len(changes)
-                if changes:
-                    print(f"[ssf_monitor] {now_str} — pushed {len(changes)} changes")
+                # (매 루프 'pushed N changes' INFO 로그 제거 — 동기 파일쓰기 부하 감소. 30초 요약으로 대체)
 
-                # 30초마다 상태 출력
+                # 30초마다 상태 출력 + 루프 타이밍 요약
                 if time.time() - self._last_status_ts >= 30:
                     self._print_status()
+                    if _lp_n:
+                        log.info(f"[timing] loop avg {_lp_sum/_lp_n:.3f}s max {_lp_max:.2f}s (n={int(_lp_n)}) | "
+                                 f"com avg {_com_sum/max(_com_n,1):.3f}s max {_com_max:.2f}s | push max {_push_max:.3f}s")
+                    _lp_n = _lp_sum = _lp_max = 0.0
+                    _com_n = _com_sum = _com_max = 0.0
+                    _push_max = 0.0
                     self._last_status_ts = time.time()
 
-                if self.db_save_enabled:
-                    now   = datetime.datetime.now()
-                    today = now.date()
-                    hhmm  = (now.hour, now.minute)
+                if self.db_save_enabled and (time.time() - _last_db_save) >= 1.0:
+                    hhmm = (datetime.datetime.now().hour, datetime.datetime.now().minute)
                     if DB_SAVE_START <= hhmm <= DB_SAVE_END:
-                        self._save_to_db(data, time.time())
-                    if hhmm >= DB_DUMP_TIME and self._dumped_date != today:
-                        self._dump_and_cleanup(today)
-                        self._dumped_date = today
+                        # 이전 저장 스레드가 끝났을 때만 새로 시작 — 겹침 금지
+                        # (공유 연결 동시사용 손상 + 에러시 _db_conn=None 재연결 churn 방지)
+                        if _save_thread is None or not _save_thread.is_alive():
+                            _last_db_save = time.time()
+                            _save_thread = threading.Thread(
+                                target=self._save_to_db,
+                                args=(data, time.time()),
+                                daemon=True,
+                            )
+                            _save_thread.start()
 
                 prev_data = data
 
             except pywintypes.com_error as e:
                 hresult = e.args[0] if e.args else 0
                 if hresult in _COM_BUSY:
-                    time.sleep(0.5)
+                    self._wake.wait(timeout=0.5)
+                    self._wake.clear()
                     continue
-                print(f"[ssf_monitor] com_error: {e}")
+                log.error(f"com_error: {e}")
                 self._read_ok = False
                 prev_data = None
                 ws        = None
+                xl        = None
             except Exception as e:
-                print(f"[ssf_monitor] error: {e}")
+                log.error(f"error: {e}")
                 self._read_ok = False
                 prev_data = None
                 ws        = None
+                xl        = None
 
-            time.sleep(1.0)
+            _lp = time.time() - _loop_t0
+            _lp_n += 1; _lp_sum += _lp
+            if _lp > _lp_max: _lp_max = _lp
+
+            self._wake.wait(timeout=0.05)
+            self._wake.clear()
 
 
 monitor = DashboardMonitor()
@@ -660,6 +884,8 @@ monitor = DashboardMonitor()
 # ── 단독 실행: 스냅샷 HTML 생성 ──────────────────────────────────────────
 
 _SPREAD_CIDX_SET = {20, 21, 23, 24}
+# 굵은 세로선(오른쪽 테두리) 적용 컬럼
+_VLINE_CIDX = {1, 3, 4, 6, 7, 10, 11, 12, 13, 15, 17, 18, 19, 21, 22, 24}
 
 def _spread_style_py(sp, last_price):
     """스냅샷용 spread 셀 인라인 스타일 반환."""
@@ -669,16 +895,21 @@ def _spread_style_py(sp, last_price):
     if sp + tick > 0:     return "color:#cc0000;font-weight:bold;"
     return ""
 
-def generate_html(out_path=None, open_browser=True):
-    """MM 섹션(main/sum1/sum2) 스냅샷 HTML 생성."""
+def generate_html(out_path=None, open_browser=True, _data=None):
+    """MM 섹션(main/sum1/sum2) 스냅샷 HTML 생성.
+    _data: 이미 읽어둔 데이터 dict. None이면 Excel COM에서 직접 읽음.
+    """
     import pythoncom, webbrowser
     pythoncom.CoInitialize()
 
     if out_path is None:
         out_path = os.path.join(BASE_DIR, "ssf_snapshot.html")
 
-    ws   = monitor._get_ws()
-    data = monitor._read_full(ws)
+    if _data is not None:
+        data = _data
+    else:
+        _, ws = monitor._get_xl_ws()
+        data  = monitor._read_full(ws)
 
     header      = data["header"]
     mm_sections = [s for s in data["sections"] if not s.get("raw")]
@@ -688,9 +919,10 @@ def generate_html(out_path=None, open_browser=True):
 
     # 헤더 (sub 포함)
     ths = ""
-    for _, hdr, sub in cols:
+    for cidx, hdr, sub in cols:
         sub_html = f'<span style="display:block;font-weight:normal;font-size:9px;opacity:0.65">{sub}</span>' if sub else ""
-        ths += f"<th>{hdr}{sub_html}</th>"
+        vline = ' style="border-right:1px solid #000"' if cidx in _VLINE_CIDX else ""
+        ths += f"<th{vline}>{hdr}{sub_html}</th>"
 
     tbody = ""
     for si, sec in enumerate(mm_sections):
@@ -701,26 +933,68 @@ def generate_html(out_path=None, open_browser=True):
             last_price = 0
             try: last_price = float(str(row.get("2", {}).get("v", "0")).replace(",", "")) or 0
             except: pass
+            if meta.get("total"):
+                # 합계: 앞 2칼럼(Stock+StockName) 병합, 라벨 가운데 정렬
+                label = ""
+                for cc in (cols[0][0], cols[1][0]):
+                    lv = row.get(str(cc), {}).get("v", "")
+                    if str(lv).strip():
+                        label = lv
+                        break
+                tb = "font-weight:bold;border-top:1px solid #000;border-bottom:1px solid #000;box-shadow:inset 0 1px 0 #000;"
+                tds = f'<td colspan="2" style="{tb}text-align:center;background:#e2efda;border-right:1px solid #000;">{label}</td>'
+                for cidx, *_ in cols[2:]:
+                    v     = row.get(str(cidx), {"v": ""})["v"]
+                    align = "center" if cidx == 10 else ("right" if cidx in num_set else "left")
+                    vline = "border-right:1px solid #000;" if cidx in _VLINE_CIDX else ""
+                    tds += f'<td style="{tb}{vline}text-align:{align};background:#fff;">{v}</td>'
+                tbody += f"<tr>{tds}</tr>"
+                continue
             tds = ""
             for cidx, *_ in cols:
                 cell  = row.get(str(cidx), {"v": "", "bg": ""})
                 v     = cell["v"]
                 bg    = cell.get("bg", "")
-                align = "right" if cidx in num_set else "left"
+                align = "center" if cidx == 10 else ("right" if cidx in num_set else "left")
                 bold  = "font-weight:bold;" if meta.get("total") else ""
+                topb  = "border-top:1px solid #000;border-bottom:1px solid #000;box-shadow:inset 0 1px 0 #000;" if meta.get("total") else ""
+                vline = "border-right:1px solid #000;" if cidx in _VLINE_CIDX else ""
+                amtw  = "width:56px;min-width:56px;max-width:56px;" if cidx in (5, 6) else ""
+                if cidx in (19, 22): amtw += "min-width:50px;"
                 extra = ""
                 if cidx == 10 and v == "Alert":
                     extra = "background:#ffff00;color:#cc0000;font-weight:bold;"
                 elif cidx in _SPREAD_CIDX_SET:
                     try: extra = _spread_style_py(float(v.replace(",", "")), last_price)
                     except: pass
+                elif cidx == 3:
+                    try:
+                        n = float(v.replace("%", "").replace(",", ""))
+                        if n > 0:   extra = "color:#ff0000;"
+                        elif n < 0: extra = "color:#0000ff;"
+                    except: pass
+                elif cidx == 12:
+                    try:
+                        n = float(v.replace(",", ""))
+                        extra = "color:#ff0000;" if n < 0 else "color:#000;"
+                    except: pass
+                elif cidx in (5, 6):
+                    try:
+                        if float(v.replace(",", "")) < 0: extra = "color:#ff0000;"
+                    except: pass
                 elif bg:
                     extra = f"background:{bg};"
-                tds += f'<td style="{bold}text-align:{align};{extra}">{v}</td>'
-            row_cls = ' style="background:#e2efda;font-weight:bold"' if meta.get("total") else ""
-            tbody += f"<tr{row_cls}>{tds}</tr>"
+                # 합계 행: "합계" 셀만 녹색, 나머지는 회색
+                if meta.get("total"):
+                    extra = "background:#e2efda;" if v.strip() == "합계" else "background:#D9D9D9;"
+                tds += f'<td style="{bold}{topb}{vline}{amtw}text-align:{align};{extra}">{v}</td>'
+            tbody += f"<tr>{tds}</tr>"
         if si < len(mm_sections) - 1:
             tbody += f'<tr><td colspan="{len(cols)}" style="height:5px;background:#f0f0f0"></td></tr>'
+
+    # idx(raw) 표 — 라이브 ssf_mm과 동일하게 MM 표 우측에 함께 표시
+    idx_sections = [s for s in data["sections"] if s.get("raw")]
+    idx_body     = _idx_tables_html(idx_sections)
 
     html = f"""<!DOCTYPE html>
 <html lang="ko"><head><meta charset="UTF-8"/>
@@ -730,10 +1004,12 @@ def generate_html(out_path=None, open_browser=True):
   .info {{ display:flex; gap:20px; padding:5px 10px; background:#eef2f6; margin-bottom:6px; font-size:11px; }}
   .info span {{ font-weight:bold; }}
   .ts {{ margin-left:auto; color:#888; }}
-  table {{ border-collapse:collapse; white-space:nowrap; }}
-  th {{ background:#202123; color:#fff; padding:4px 7px; font-size:11px; text-align:center; border:1px solid #444; vertical-align:bottom; }}
+  table {{ border-collapse:collapse; white-space:nowrap; outline:1px solid #000; outline-offset:-1px; }}
+  th {{ background:#202123; color:#fff; padding:4px 7px; font-size:11px; text-align:center; border:1px solid #444; border-bottom:1px solid #000; vertical-align:bottom; }}
   td {{ padding:2px 6px; border:1px solid #e0e0e0; }}
   tr:hover td {{ background:#fffde7 !important; }}
+  .idxcol {{ display:flex; flex-direction:column; }}
+  .idxcol th {{ background:#DEE7ED; color:#000; border:1px solid #b6c2cc; }}
 </style></head><body>
 <div class="info">
   <div>BaseDate: <span>{header["base_date"]}</span></div>
@@ -743,31 +1019,31 @@ def generate_html(out_path=None, open_browser=True):
   <div>Expiry2: <span>{header["exp2"]}</span></div>
   <div class="ts">Snapshot: {now}</div>
 </div>
-<table><thead><tr>{ths}</tr></thead><tbody>{tbody}</tbody></table>
+<div style="display:flex;align-items:flex-start;gap:10px">
+  <table><thead><tr>{ths}</tr></thead><tbody>{tbody}</tbody></table>
+  <div class="idxcol">{idx_body}</div>
+</div>
 </body></html>"""
 
     with open(out_path, "w", encoding="utf-8") as f:
         f.write(html)
-    print(f"[reader_ssf] saved → {out_path}")
+    log.info(f"saved → {out_path}")
     if open_browser:
         webbrowser.open("file:///" + out_path.replace("\\", "/"))
 
 
 _SUBHDR_VALS = {"△Amount", "Strike", "Theo PnL", "MTM PnL"}
+# 회색 배경 적용 컬럼 헤더 (IdxCode/IndexName/Fund/Udly)
+_GRAY_HDRS = {"IdxCode", "IndexCode", "IndexName", "Fund", "Udly"}
+# 세로줄(오른쪽 1px 검정) 적용 컬럼 헤더 (Fund/Volume/Udly)
+_VLINE_HDRS = {"Fund", "Volume", "Udly"}
+# 양옆(좌우) 1px 세로줄 적용 컬럼 헤더 (△Shares) — 자기+왼쪽 칼럼에 right-border
+_VLINE_BOTH_HDRS = {"△Shares"}
 
-def generate_html_idx(out_path=None, open_browser=True):
-    """IDX2 섹션 스냅샷 HTML 생성."""
-    import webbrowser
-    pythoncom.CoInitialize()
 
-    if out_path is None:
-        out_path = os.path.join(BASE_DIR, "ssf_idx_snapshot.html")
-
-    ws       = monitor._get_ws()
-    bulk     = ws.Range("B2:AL44").Value
-    sections = _read_idx2(bulk)
-    now      = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-
+def _idx_tables_html(sections):
+    """idx(raw) 섹션들 → 표 HTML 조각(<div><table>…</table></div> 반복) 반환.
+    스냅샷 공용: 단독 ssf_mm2 + ssf_mm 통합 양쪽에서 사용."""
     body = ""
     for sec in sections:
         rows = sec["rows"]
@@ -776,33 +1052,104 @@ def generate_html_idx(out_path=None, open_browser=True):
         is_idx7 = sec["id"] == "idx7"
         is_idx5 = sec["id"] == "idx5"
 
-        start_row  = 0
-        thead_html = ""
-        if sec["has_header"]:
-            thead_html = "<thead><tr>" + "".join(f"<th>{cell['v']}</th>" for cell in rows[0]) + "</tr></thead>"
-            start_row  = 1
-        elif sec.get("header"):
-            thead_html = "<thead><tr>" + "".join(f"<th>{h}</th>" for h in sec["header"]) + "</tr></thead>"
+        # 컬럼 판별 (회색 / 세로줄)
+        header_vals = [c["v"] for c in rows[0]] if sec["has_header"] else (sec.get("header") or [])
+        gray_ci  = {i for i, h in enumerate(header_vals) if str(h).strip() in _GRAY_HDRS}
+        vline_ci = {i for i, h in enumerate(header_vals) if str(h).strip() in _VLINE_HDRS}
+        for i, h in enumerate(header_vals):
+            if str(h).strip() in _VLINE_BOTH_HDRS:
+                vline_ci.add(i)
+                if i > 0:
+                    vline_ci.add(i - 1)
+        # idx6(Udly 표) Delta/Gamma/Amt 오른쪽 세로줄
+        if sec["id"] == "idx6":
+            for i, h in enumerate(header_vals):
+                if str(h).strip() in ("Delta", "Gamma", "Amt"):
+                    vline_ci.add(i)
+        if sec["id"] in ("idx2", "idxS"):
+            gray_ci.add(0)
+        if sec["id"] in ("idx2", "idxS", "idx7"):
+            vline_ci.add(0)
+
+        start_row = 1 if sec["has_header"] else 0
+        if header_vals:
+            ths = ""
+            for i, h in enumerate(header_vals):
+                vl = ' style="border-right:1px solid #000"' if i in vline_ci else ""
+                ths += f"<th{vl}>{h}</th>"
+            thead_html = f"<thead><tr>{ths}</tr></thead>"
+        else:
+            thead_html = ""
 
         tbody = ""
         for ri in range(start_row, len(rows)):
+            row = rows[ri]
+            is_total = bool(row) and str(row[0].get("v", "")).strip() == "합계"
+            if is_total:
+                # 합계: 앞 3칼럼(IdxCode·IndexName·Fund) 병합, 가운데 정렬
+                span = min(3, len(row))
+                merge_vline = "border-right:1px solid #000;" if (span - 1) in vline_ci else ""
+                tds = f'<td colspan="{span}" style="background:#e2efda;font-weight:bold;text-align:center;box-shadow:inset 0 1px 0 #000;{merge_vline}">합계</td>'
+                for ci in range(span, len(row)):
+                    vl = "border-right:1px solid #000;" if ci in vline_ci else ""
+                    tds += f'<td style="background:#fff;font-weight:bold;box-shadow:inset 0 1px 0 #000;{vl}">{row[ci]["v"]}</td>'
+                tbody += f"<tr>{tds}</tr>"
+                continue
+            is_cost_row = any(str(c.get("v", "")).strip() == "Cost" for c in row)
+            u0 = str(row[0].get("v", "")).strip() if row else ""
+            # 가로줄: Cost 위아래 / idx6 KSQ150 위 / idx6 맨 아랫줄(합산) 위
+            top_line    = is_cost_row or (sec["id"] == "idx6" and (u0 == "KSQ150" or ri == len(rows) - 1))
+            bottom_line = is_cost_row or (sec["id"] == "idx3" and u0 == "K2G01P")
+            _sh = []
+            if top_line:    _sh.append("inset 0 1px 0 #000")
+            if bottom_line: _sh.append("inset 0 -1px 0 #000")
+            box_shadow = ("box-shadow:" + ",".join(_sh)) if _sh else ""
             tds = ""
-            for ci, cell in enumerate(rows[ri]):
+            for ci, cell in enumerate(row):
                 v  = cell["v"]
                 bg = cell.get("bg", "")
                 style = ""
                 if is_idx7 and ci == 0:
-                    style = "background:#202123;color:#fff;font-weight:bold"
+                    style = "background:#DEE7ED;color:#000;font-weight:bold"
                 elif is_idx5 and v in _SUBHDR_VALS:
-                    style = "background:#202123;color:#fff;font-weight:bold"
+                    _bs = "inset 0 2px 0 #000" if v in ("Theo PnL", "MTM PnL") else "inset 0 2px 0 #000,inset 0 -2px 0 #000"
+                    style = "background:#DEE7ED;color:#000;font-weight:bold;text-align:center;box-shadow:" + _bs
                 elif ci == 0 and v == "Alert":
-                    style = "background:#ffff00;color:#cc0000;font-weight:bold"
+                    style = "background:#ffff00;color:#cc0000;font-weight:bold;text-align:center"
                 elif bg:
                     style = f"background:{bg}"
+                elif ci in gray_ci and not (is_cost_row and ci < 2):
+                    style = "background:#D9D9D9"
+                if ci in vline_ci and not (is_cost_row and str(v).strip() == "Cost"):
+                    style += (";" if style else "") + "border-right:1px solid #000"
+                if box_shadow:
+                    style += (";" if style else "") + box_shadow
                 tds += f'<td{f" style=\"{style}\"" if style else ""}>{v}</td>'
             tbody += f"<tr>{tds}</tr>"
 
         body += f'<div style="margin-bottom:10px"><table>{thead_html}<tbody>{tbody}</tbody></table></div>'
+    return body
+
+
+def generate_html_idx(out_path=None, open_browser=True, _data=None):
+    """IDX2 섹션 스냅샷 HTML 생성.
+    _data: 이미 읽어둔 데이터 dict. None이면 Excel COM에서 직접 읽음.
+    """
+    import webbrowser
+    pythoncom.CoInitialize()
+
+    if out_path is None:
+        out_path = os.path.join(BASE_DIR, "ssf_idx_snapshot.html")
+
+    if _data is not None:
+        sections = [s for s in _data["sections"] if s.get("raw")]
+    else:
+        _, ws    = monitor._get_xl_ws()
+        bulk     = ws.Range("B2:AL44").Value
+        sections = _read_idx2(bulk)
+    now      = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    body = _idx_tables_html(sections)
 
     html = f"""<!DOCTYPE html>
 <html lang="ko"><head><meta charset="UTF-8"/>
@@ -810,8 +1157,8 @@ def generate_html_idx(out_path=None, open_browser=True):
 <style>
   body {{ margin:0; padding:8px; font-family:'Segoe UI',sans-serif; font-size:12px; }}
   .ts {{ text-align:right; color:#888; font-size:11px; margin-bottom:6px; }}
-  table {{ border-collapse:collapse; white-space:nowrap; }}
-  th {{ background:#202123; color:#fff; padding:4px 7px; font-size:11px; text-align:center; border:1px solid #444; }}
+  table {{ border-collapse:collapse; white-space:nowrap; outline:1px solid #000; outline-offset:-1px; }}
+  th {{ background:#DEE7ED; color:#000; font-weight:bold; padding:4px 7px; font-size:11px; text-align:center; border:1px solid #b6c2cc; border-bottom:1px solid #000; }}
   td {{ padding:2px 6px; border:1px solid #e0e0e0; }}
   tr:hover td {{ background:#fffde7 !important; }}
 </style></head><body>
@@ -821,7 +1168,7 @@ def generate_html_idx(out_path=None, open_browser=True):
 
     with open(out_path, "w", encoding="utf-8") as f:
         f.write(html)
-    print(f"[reader_ssf] saved → {out_path}")
+    log.info(f"saved → {out_path}")
     if open_browser:
         webbrowser.open("file:///" + out_path.replace("\\", "/"))
 

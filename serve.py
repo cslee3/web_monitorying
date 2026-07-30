@@ -3,7 +3,7 @@
 serve.py — Flask 웹 서버 진입점
 
 엔드포인트:
-  GET /                  index.html 서빙
+  GET /                  통합 대시보드(dashboard_main.html) 서빙
   GET /api/dashboard     SSF MM/MM2 전체 데이터 JSON (초기 로드)
   GET /api/stream        SSF MM/MM2 SSE 스트림
   GET /api/sso           SSO MM 전체 데이터 JSON (초기 로드)
@@ -13,32 +13,116 @@ serve.py — Flask 웹 서버 진입점
 실행: python serve.py  (포트 8080)
 """
 
-from flask import Flask, send_from_directory, jsonify, Response
-import os, threading
+from flask import Flask, send_from_directory, jsonify, Response, request, abort, g
+import os, sys, threading, msvcrt
 from queue import Empty
 import reader_ssf
 import reader_sso
+import logger
 
 app = Flask(__name__)
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 TMPL_DIR = os.path.join(BASE_DIR, "templates")
 
+# ── 접근 권한 IP 목록 (2단계) ─────────────────────────────────────────────────
+#  · FULL_IPS      : 전체 탭 열람 (Dashboard + SSF MM + SSO MM)
+#  · DASH_ONLY_IPS : 첫 탭(Dashboard)만 열람. SSF MM·SSO MM 페이지와 SSO API 차단
+#  규칙:
+#   · 두 목록 다 비어있으면 전체 허용 (제한 없음)
+#   · 하나라도 있으면 목록에 있는 IP만 허용, 나머지는 403
+#   · 끝이 '.' 이면 대역 매칭("10.115.31." → 10.115.31.*), 그 외 정확 IP 매칭
+#   · 로컬(127.0.0.1 등)은 항상 FULL (서버 자신)
+#   · DASH_ONLY를 FULL보다 먼저 검사 → 제한이 우선.
+#     (예: FULL에 "10.115.31." 대역이 있어도, DASH_ONLY에 "10.115.31.50"을
+#      넣으면 그 IP만 첫 탭으로 제한됨)
+FULL_IPS = [
+    "10.115.31.99",        # 나
+    "10.115.31.100",        # 나
+    "10.115.31.102",        # 태동 과장님
+    "10.115.31.106",        # 박준우 과장님
+    "10.115.31.107",        # 서범석 부장님
+    "10.115.31.111",        # 실장님
+    "10.115.41.73",        # 기획 실장님
+    "10.115.31.32",        # 본부장님
+    "10.115.31.127",        # 부문장님
+    "10.115.41.18"        # 그룹장님
+    # "10.115.32.10",    # 예) 개별 IP 추가
+]
+
+DASH_ONLY_IPS = [
+    "10.115.31.114"        # 나
+    # "10.115.31.50",    # 예) Dashboard(첫 탭)만 허용할 IP
+]
+
+_LOCAL_IPS = {"127.0.0.1", "::1", "localhost"}
+
+# DASH(첫 탭) 권한에서 차단할 경로 — SSF MM / SSO MM 탭과 SSO 데이터
+_FULL_ONLY_PAGES = {"/ssf_mm.html", "/sso_mm.html", "/dividend.html"}
+_FULL_ONLY_PREFIXES = ("/api/sso", "/api/dividend", "/archive/ssf_mm", "/archive/sso_mm")
+
+
+def _ip_match(ip, entries):
+    for entry in entries:
+        if (entry.endswith(".") and ip.startswith(entry)) or ip == entry:
+            return True
+    return False
+
+
+@app.before_request
+def _restrict_by_ip():
+    if not FULL_IPS and not DASH_ONLY_IPS:   # 두 목록 다 비어있으면 전체 허용
+        g.tier = "full"
+        return
+    ip = request.remote_addr or ""
+    if ip.startswith("::ffff:"):             # IPv4-mapped IPv6 정규화
+        ip = ip[7:]
+    if ip in _LOCAL_IPS:                      # 로컬은 항상 FULL
+        g.tier = "full"
+        return
+
+    # DASH_ONLY 를 먼저 검사(제한 우선) → 첫 탭만 허용
+    if _ip_match(ip, DASH_ONLY_IPS):
+        g.tier = "dash"
+        path = request.path
+        if path in _FULL_ONLY_PAGES or path.startswith(_FULL_ONLY_PREFIXES):
+            abort(403)
+        return
+    # 전체 열람
+    if _ip_match(ip, FULL_IPS):
+        g.tier = "full"
+        return
+    abort(403)                               # 어느 목록에도 없으면 차단
+
+
+@app.route("/api/access")
+def access_tier():
+    # 프런트(대시보드)가 자신의 권한을 조회 → DASH면 SSF/SSO 탭 숨김
+    return jsonify({"tier": getattr(g, "tier", "full")})
+
 
 def _sse_response(monitor):
     """SSE 응답 생성 헬퍼. monitor에 클라이언트 큐를 등록하고 스트림 반환."""
+    import logger as _logger_mod
+    _slog = _logger_mod.get_logger("sse")
     q = monitor.add_client()
+    mon_name = type(monitor).__name__
 
     def generate():
+        _slog.info(f"{mon_name} SSE connected (total={len(monitor._clients)})")
         try:
-            yield "data: {\"type\":\"connected\"}\n\n"
+            running = str(monitor.is_running()).lower()
+            yield f"data: {{\"type\":\"connected\",\"running\":{running}}}\n\n"
             while True:
                 try:
                     data = q.get(timeout=20)
                     yield f"data: {data}\n\n"
                 except Empty:
                     yield ": keepalive\n\n"
+        except Exception as e:
+            _slog.error(f"{mon_name} SSE generator error: {e}")
         finally:
             monitor.remove_client(q)
+            _slog.info(f"{mon_name} SSE disconnected (total={len(monitor._clients)})")
 
     return Response(
         generate(),
@@ -47,11 +131,27 @@ def _sse_response(monitor):
     )
 
 
-@app.route("/")
-def index():
-    resp = send_from_directory(TMPL_DIR, "index.html")
+import re as _re
+_TAB_STRIP_RE = _re.compile(
+    r'[ \t]*<a class="tab"[^>]*id="tab(?:SSF|SSO|DIV)"[^>]*>.*?</a>[ \t]*\n?')
+
+
+def _render_dashboard():
+    """dashboard_main.html 서빙.
+    DASH(첫 탭) 권한이면 SSF MM/SSO MM 탭 링크를 서버에서 제거 → 애초에 렌더 안 됨(깜빡임 없음)."""
+    with open(os.path.join(TMPL_DIR, "dashboard_main.html"), encoding="utf-8") as f:
+        html = f.read()
+    if getattr(g, "tier", "full") == "dash":
+        html = _TAB_STRIP_RE.sub("", html)
+    resp = Response(html, mimetype="text/html")
     resp.headers["Cache-Control"] = "no-store"
     return resp
+
+
+@app.route("/")
+def index():
+    # 메인 = 통합 대시보드
+    return _render_dashboard()
 
 
 # ── SSF MM / SSF MM2 (DashBoard 탭) ──────────────────────────────────────
@@ -84,6 +184,77 @@ def api_sso_stream():
     return _sse_response(reader_sso.monitor)
 
 
+# ── 배당(Dividend) 탭 ────────────────────────────────────────────────────────
+# 원본: MySQL market_making.dividend (수집은 dividend/ 워처, CSV는 dividend_kind 생성)
+
+@app.route("/api/dividend")
+def api_dividend():
+    """배당공시 목록 JSON. 쿼리: year(연도) · gubun(MM/ARB) · q(회사명·종목코드 검색) · limit."""
+    year  = (request.args.get("year")  or "").strip()
+    gubun = (request.args.get("gubun") or "").strip().upper()
+    q     = (request.args.get("q")     or "").strip()
+    try:
+        limit = min(int(request.args.get("limit", 3000)), 20000)
+    except ValueError:
+        limit = 3000
+
+    cols = ["공시일시", "회사명", "종목코드", "시장", "배당구분", "배당종류",
+            "주당배당금_보통", "주식배당_보통주", "시가배당율_보통", "배당금총액",
+            "배당기준일", "이사회결의일", "구분", "원문URL", "acptno"]
+    where, args = [], []
+    if year:
+        where.append("LEFT(`공시일시`, 4) = %s"); args.append(year)
+    if gubun in ("MM", "ARB"):
+        where.append("`구분` = %s"); args.append(gubun)
+    if q:
+        where.append("(`회사명` LIKE %s OR `종목코드` LIKE %s)"); args += [f"%{q}%", f"%{q}%"]
+    sql = (f"SELECT {','.join('`'+c+'`' for c in cols)} FROM dividend"
+           + (" WHERE " + " AND ".join(where) if where else "")
+           + " ORDER BY `공시일시` DESC, acptno DESC LIMIT %s")
+    args.append(limit)
+
+    try:
+        import mysql.connector as _mc
+        conn = _mc.connect(host="127.0.0.1", port=3306, user="root", password="",
+                           database="market_making", charset="utf8mb4")
+        cur = conn.cursor()
+        cur.execute(sql, args)
+        rows = [dict(zip(cols, r)) for r in cur.fetchall()]
+        cur.execute("SELECT DISTINCT LEFT(`공시일시`,4) y FROM dividend ORDER BY y DESC")
+        years = [r[0] for r in cur.fetchall() if r[0]]
+        cur.close(); conn.close()
+    except Exception as e:                                  # noqa: BLE001
+        return jsonify({"error": f"DB 연결 실패: {e}"}), 503
+    return jsonify({"rows": rows, "cols": cols, "years": years, "count": len(rows)})
+
+
+# ── 모니터 시작/중지 ──────────────────────────────────────────────────────────
+
+_MONITORS = {"ssf": lambda: reader_ssf.monitor, "sso": lambda: reader_sso.monitor}
+
+@app.route("/api/monitor/<mon>", methods=["GET"])
+def api_monitor_status(mon):
+    m = _MONITORS.get(mon)
+    if m is None:
+        return jsonify({"error": "not found"}), 404
+    return jsonify({"running": m().is_running()})
+
+
+@app.route("/api/monitor/<mon>", methods=["POST"])
+def api_monitor_toggle(mon):
+    m = _MONITORS.get(mon)
+    if m is None:
+        return jsonify({"error": "not found"}), 404
+    monitor = m()
+    if monitor.is_running():
+        monitor.pause()
+        logger.get_logger(__name__).warning(f"{mon} monitor PAUSED")
+    else:
+        monitor.resume()
+        logger.get_logger(__name__).warning(f"{mon} monitor RESUMED")
+    return jsonify({"running": monitor.is_running()})
+
+
 # ── DB 저장 토글 ─────────────────────────────────────────────────────────────
 
 @app.route("/api/db-save", methods=["GET"])
@@ -94,13 +265,31 @@ def api_db_save_status():
 @app.route("/api/db-save", methods=["POST"])
 def api_db_save_toggle():
     enabled = reader_ssf.monitor.toggle_db_save()
-    print(f"[serve] db_save {'ON' if enabled else 'OFF'}")
+    logger.get_logger(__name__).warning(f"db_save {'ON' if enabled else 'OFF'}")
     return jsonify({"db_save": enabled})
 
 
 # ── 정적 파일 ─────────────────────────────────────────────────────────────
 
 ARCHIVE_DIR = os.path.join(BASE_DIR, "archive")
+
+@app.route("/api/archive/pnl/latest")
+def api_pnl_latest():
+    """archive/ 폴더에서 가장 최신 PnL 파일의 날짜(YYYYMMDD) 반환."""
+    import re
+    pattern = re.compile(r'(?i)^pnl_report_(\d{8})\.html$')
+    latest = None
+    try:
+        for fname in os.listdir(ARCHIVE_DIR):
+            m = pattern.match(fname)
+            if m:
+                d = m.group(1)
+                if latest is None or d > latest:
+                    latest = d
+    except FileNotFoundError:
+        pass
+    return jsonify({"date": latest})
+
 
 @app.route("/archive/<path:filename>")
 def archive_files(filename):
@@ -109,14 +298,373 @@ def archive_files(filename):
     return resp
 
 
+
 @app.route("/<path:filename>")
 def static_files(filename):
+    if filename == "dashboard_main.html":          # 대시보드는 권한별 탭 렌더
+        return _render_dashboard()
     if filename.endswith(".html"):
         resp = send_from_directory(TMPL_DIR, filename)
         resp.headers["Cache-Control"] = "no-store"
     else:
         resp = send_from_directory(BASE_DIR, filename)
     return resp
+
+
+# ── 터미널 상태 표시 ──────────────────────────────────────────────────────
+
+def _enable_ansi() -> bool:
+    """ANSI 이스케이프 코드 지원 여부 확인 및 활성화.
+    IPython 환경에서는 sys.stdout이 래퍼 객체이므로 sys.__stdout__ 기준으로 판단.
+    """
+    raw = sys.__stdout__
+    if raw is None or not raw.isatty():
+        return False
+    try:
+        import ctypes
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.GetStdHandle(-11)
+        mode   = ctypes.c_ulong()
+        if kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+            kernel32.SetConsoleMode(handle, mode.value | 0x0004)
+    except Exception:
+        pass
+    return True
+
+
+# 터미널 출력은 IPython 래퍼를 우회해 원본 콘솔로 직접 씀
+_COUT = sys.__stdout__ or sys.stdout
+
+_ANSI  = _enable_ansi()
+_GREEN = "\x1b[32m" if _ANSI else ""
+_RED   = "\x1b[31m" if _ANSI else ""
+_RESET = "\x1b[0m"  if _ANSI else ""
+
+# 전체 visible 폭 = 54자 (prefix 4 + content 50)
+_SEP     = "    " + "#" * 50
+_CMD_SEP = "    " + "#" * 50
+#           9           10    2   10    2   4    2   11       → 48
+_CMD1    = "    #  DB  :  b=저장모드  p=핑  a=수동저장  f=덤프   #"
+#           9           10    2   10    17                    → 48
+_CMD2    = "    #  LOG :  l=로그모드  x=로그저장                 #"
+#           9           12    2    8    2    6    2    6   1  → 48
+_CMD3    = "    #  ETC :  t=모니터모드  d=스냅샷  c=화면  q=종료 #"
+_CMD_ROW = 17  # CMD> 가 출력되는 행 번호 (1-based)
+
+_cmd_buf      = b""
+_kbd_disabled = False
+_prev_status  = None
+
+
+def _db_connected(ssf) -> bool:
+    """네트워크 I/O 없이 모니터 스레드가 업데이트한 플래그만 읽음."""
+    return getattr(ssf, '_db_ok', False)
+
+
+def _live(ok):
+    # visible 8자: "  LIVE  " / "  DEAD  "
+    return f"{_GREEN}  LIVE  {_RESET}" if ok else f"{_RED}  DEAD  {_RESET}"
+
+def _onoff(ok):
+    # visible 8자: "   ON   " / "  OFF   "
+    return f"{_GREEN}   ON   {_RESET}" if ok else f"{_RED}  OFF   {_RESET}"
+
+def _logmode(mode):
+    # visible 8자
+    if mode == "VERBOSE":  return f"{_GREEN} VERB   {_RESET}"
+    if mode == "QUIET":    return f"{_GREEN} QUIET  {_RESET}"
+    return                        f"{_RED}  OFF   {_RESET}"
+
+
+def _collect():
+    ssf = reader_ssf.monitor
+    sso = reader_sso.monitor
+    with ssf._clients_lock:
+        ssf_cli = len(ssf._clients)
+    with sso._clients_lock:
+        sso_cli = len(sso._clients)
+    import logger as _logger_mod
+    return {
+        'ssf_run': ssf.is_running(),
+        'ssf_xl':  getattr(ssf, '_read_ok', False),
+        'sso_run': sso.is_running(),
+        'sso_xl':  getattr(sso, '_read_ok', False),
+        'db_save': ssf.db_save_enabled,
+        'db_conn': _db_connected(ssf),
+        'ssf_cli': ssf_cli,
+        'sso_cli': sso_cli,
+        'log_mode': _logger_mod.log_mode_name(),
+    }
+
+
+def _build_rows(st, t_str):
+    # 각 행의 visible 폭 = 46자
+    # 구조: "    #  {label:<13}#" (22) + status_8 + "#  {info:<10}  #" (16) = 46
+    # ─ label 열 visible: "  " + 13chars + "#" = 16  →  prefix "    #" + 16 = 22
+    # ─ status 열 visible: 8 chars (LIVE/DEAD/ON/OFF)
+    # ─ info 열 visible: "#  " + 10chars + "  #" = 16
+    # 합계: 22 + 8 + 16 = 46 ✓
+    xl_ssf  = "Excel: OK         " if st['ssf_xl'] else "Excel:WAIT        "
+    xl_sso  = "Excel: OK         " if st['sso_xl'] else "Excel:WAIT        "
+    db_info = "Connected         " if st['db_conn'] else "No Conn           "
+    mode = st['log_mode']   # "VERBOSE" / "QUIET" / "OFF"
+    log_info = f"{mode:<18}"
+    # 전체 visible 폭 = 54:
+    #   label열  22chars + status열 8chars + info열 24chars = 54
+    return {
+        'title': f"    #  WEB MONITOR  |  {t_str}                      #",
+        'ssf':   "    #  SSF Monitor   #" + _live(st['ssf_run'])  + f"#  {xl_ssf}  #",
+        'sso':   "    #  SSO Monitor   #" + _live(st['sso_run'])  + f"#  {xl_sso}  #",
+        'db':    "    #  DB  Save      #" + _onoff(st['db_save']) + f"#  {db_info}  #",
+        'cli':   f"    #  SSE Clients   #  SSF:{st['ssf_cli']:2d}  SSO:{st['sso_cli']:2d}               #",
+        'log':   "    #  Log File      #" + _logmode(mode) + f"#  {log_info}  #",
+    }
+
+
+def _print_status():
+    global _prev_status
+    import datetime
+    t_str = datetime.datetime.now().strftime("%H:%M:%S")
+    st  = _collect()
+    row = _build_rows(st, t_str)
+    out = []
+    W   = out.append
+
+    if not _ANSI:
+        # ANSI 미지원 환경: cls로 화면 클리어 후 전체 재출력
+        os.system('cls')
+        W("\n\n")
+        W(_SEP           + "\n")
+        W(row['title']   + "\n")
+        W(_SEP           + "\n")
+        W(row['ssf']     + "\n")
+        W(row['sso']     + "\n")
+        W(row['db']      + "\n")
+        W(row['cli']     + "\n")
+        W(row['log']     + "\n")
+        W(_CMD_SEP       + "\n")
+        W(_CMD1          + "\n")
+        W(_CMD2          + "\n")
+        W(_CMD3          + "\n")
+        W(_CMD_SEP       + "\n")
+        W("\n")
+        W(f"    CMD> {_cmd_buf.decode('ascii', 'ignore')}\n")
+    elif _prev_status is None:
+        W("\033[2J\033[H")
+        W("\n")                    # line  1
+        W("\n")                    # line  2
+        W(_SEP           + "\n")   # line  3
+        W(row['title']   + "\n")   # line  4
+        W(_SEP           + "\n")   # line  5
+        W(row['ssf']     + "\n")   # line  6
+        W(row['sso']     + "\n")   # line  7
+        W(row['db']      + "\n")   # line  8
+        W(row['cli']     + "\n")   # line  9
+        W(row['log']     + "\n")   # line 10
+        W(_CMD_SEP       + "\n")   # line 11
+        W(_CMD1          + "\n")   # line 12
+        W(_CMD2          + "\n")   # line 13
+        W(_CMD3          + "\n")   # line 14
+        W(_CMD_SEP       + "\n")   # line 15
+        W("\n")                    # line 16
+        W(f"    CMD> {_cmd_buf.decode('ascii', 'ignore')}\n")   # line 17
+    else:
+        prev = _prev_status
+        W(f"\033[4;1H{row['title']}")
+        if st['ssf_run'] != prev['ssf_run'] or st['ssf_xl'] != prev['ssf_xl']:
+            W(f"\033[6;1H{row['ssf']}")
+        if st['sso_run'] != prev['sso_run'] or st['sso_xl'] != prev['sso_xl']:
+            W(f"\033[7;1H{row['sso']}")
+        if st['db_save'] != prev['db_save'] or st['db_conn'] != prev['db_conn']:
+            W(f"\033[8;1H{row['db']}")
+        if st['ssf_cli'] != prev['ssf_cli'] or st['sso_cli'] != prev['sso_cli']:
+            W(f"\033[9;1H{row['cli']}")
+        if st['log_mode'] != prev.get('log_mode'):
+            W(f"\033[10;1H{row['log']}")
+
+    try:
+        _COUT.write("".join(out))
+        _COUT.flush()
+    except Exception:
+        pass
+    _prev_status = {**st}
+
+
+def _render_cmdline():
+    if not _ANSI:
+        return
+    buf = _cmd_buf.decode('ascii', 'ignore')
+    _COUT.write(f"\033[{_CMD_ROW};1H    CMD> {buf}\033[K")
+    _COUT.flush()
+
+
+def _read_commands():
+    global _cmd_buf, _kbd_disabled
+    if _kbd_disabled:
+        return []
+    cmds = []
+    changed = False
+    try:
+        while msvcrt.kbhit():
+            ch = msvcrt.getch()
+            if ch in (b'\x00', b'\xe0'):
+                if msvcrt.kbhit():
+                    msvcrt.getch()
+                continue
+            if ch in (b'\r', b'\n'):
+                cmd = _cmd_buf.decode('ascii', 'ignore').strip().lower()
+                _cmd_buf = b""
+                changed = True
+                if cmd:
+                    cmds.append(cmd)
+                continue
+            if ch in (b'\x08', b'\x7f'):
+                if _cmd_buf:
+                    _cmd_buf = _cmd_buf[:-1]
+                    changed = True
+                continue
+            if 0x20 <= ch[0] < 0x7f:
+                _cmd_buf += ch
+                changed = True
+    except Exception:
+        _kbd_disabled = True
+    if changed:
+        try:
+            _render_cmdline()
+        except Exception:
+            pass
+    return cmds
+
+
+# ── 커맨드 핸들러 ─────────────────────────────────────────────────────────
+
+_log = None   # 모듈 레벨 로거 (start() 이후 초기화)
+
+
+def _toggle_monitors():
+    running = not reader_ssf.monitor.is_running()
+    if running:
+        reader_ssf.monitor.resume()
+        reader_sso.monitor.resume()
+        _log.warning("모니터 시작 (SSF + SSO)")
+    else:
+        reader_ssf.monitor.pause()
+        reader_sso.monitor.pause()
+        _log.warning("모니터 중지 (SSF + SSO)")
+
+
+def _toggle_db_save():
+    enabled = reader_ssf.monitor.toggle_db_save()
+    _log.warning(f"DB 자동저장 {'ON' if enabled else 'OFF'}")
+
+
+def _manual_snapshot():
+    import datetime
+    today = datetime.date.today()
+    def _do():
+        try:
+            reader_ssf.monitor._archive_html(today)
+            _log.warning(f"수동 스냅샷 저장 완료 ({today.strftime('%Y%m%d')})")
+        except Exception as e:
+            _log.error(f"수동 스냅샷 실패: {e}")
+    threading.Thread(target=_do, daemon=True).start()
+
+
+def _manual_db_save():
+    import time
+    m = reader_ssf.monitor
+    data = m._full_data
+    if data is None:
+        _log.warning("수동 DB 저장 실패: 데이터 없음")
+        return
+    def _do():
+        try:
+            m._save_to_db(data, time.time())
+            _log.warning("수동 DB 저장 완료")
+        except Exception as e:
+            _log.error(f"수동 DB 저장 실패: {e}")
+    threading.Thread(target=_do, daemon=True).start()
+
+
+def _toggle_log():
+    mode = logger.cycle_log_mode()
+    name = logger.log_mode_name()
+    if mode != 3:   # OFF가 아닐 때만 기록 가능
+        _log.warning(f"로그 모드 변경: {name}")
+
+
+def _archive_log_now():
+    import datetime
+    try:
+        logger.archive_log(datetime.date.today())
+        # archive_log 후 새 핸들러로 로그 기록
+        _log.warning("로그 수동 아카이브 완료")
+    except Exception as e:
+        _log.error(f"로그 아카이브 실패: {e}")
+
+
+def _clear_screen():
+    global _prev_status
+    _prev_status = None
+
+
+def _manual_dump():
+    import datetime
+    today = datetime.date.today()
+    m = reader_ssf.monitor
+    def _do():
+        try:
+            _log.warning(f"수동 DB 덤프 시작 ({today.strftime('%Y%m%d')})")
+            m._dump_and_cleanup(today)
+            _log.warning("수동 DB 덤프 완료 (SQL 저장 + DB 클리어)")
+        except Exception as e:
+            _log.error(f"수동 DB 덤프 실패: {e}")
+    threading.Thread(target=_do, daemon=True).start()
+
+
+def _ping_db():
+    import threading
+    threading.Thread(target=reader_ssf.monitor._refresh_db_ok, daemon=True).start()
+    _log.info("DB 연결 확인 중...")
+
+
+def _dispatch(cmd):
+    if   cmd == 't': _toggle_monitors()
+    elif cmd == 'b': _toggle_db_save()
+    elif cmd == 'p': _ping_db()
+    elif cmd == 'd': _manual_snapshot()
+    elif cmd == 'a': _manual_db_save()
+    elif cmd == 'f': _manual_dump()
+    elif cmd == 'l': _toggle_log()
+    elif cmd == 'x': _archive_log_now()
+    elif cmd == 'c':
+        _clear_screen()
+        if _log: _log.info("화면 새로고침")
+    elif cmd == 'q':
+        if _log: _log.warning("서버 종료 (q)")
+        if _ANSI:
+            _COUT.write("\033[?25h")   # 커서 복원
+            _COUT.flush()
+        os._exit(0)
+
+
+def _status_loop():
+    import time
+    _interval = 1.0 if not _ANSI else 0.25
+    while True:
+        try:
+            _print_status()
+            time.sleep(_interval)
+            for cmd in _read_commands():
+                try:
+                    _dispatch(cmd)
+                except Exception as e:
+                    if _log: _log.error(f"cmd '{cmd}' error: {e}")
+            _print_status()
+        except Exception as e:
+            if _log: _log.error(f"status_loop error: {e}")
+            time.sleep(1)
+            _clear_screen()   # 다음 루프에서 전체 재출력
 
 
 # ── 서버 시작 ─────────────────────────────────────────────────────────────
@@ -127,20 +675,24 @@ def start():
     Spyder 등 IPython 환경에서도 직접 호출 가능.
     use_reloader=False: Werkzeug 자동 리로더 비활성화 (Spyder 크래시 방지).
     """
-    import logging
-    logging.getLogger("werkzeug").setLevel(logging.ERROR)  # GET 로그 억제
+    global _log
+    import logging, flask.cli
+    logging.getLogger("werkzeug").setLevel(logging.ERROR)
+    flask.cli.show_server_banner = lambda *a, **kw: None
+    logger.setup()
+    _log = logger.get_logger(__name__)
+
+    if _ANSI:
+        _COUT.write("\033[?25l")   # 커서 숨김
+        _COUT.flush()
 
     threading.Thread(target=reader_ssf.monitor.run, daemon=True).start()
     threading.Thread(target=reader_sso.monitor.run, daemon=True).start()
-    save_state = "ON" if reader_ssf.monitor.db_save_enabled else "OFF"
-    print(f"[serve] DB save mode: {save_state}")
-    print("[serve] http://0.0.0.0:8080")
+    threading.Thread(target=_status_loop, daemon=True).start()
     app.run(host="0.0.0.0", port=8080, debug=False, threaded=True, use_reloader=False)
 
 
 if __name__ == "__main__":
-    import sys
     if "nosave" in sys.argv[1:]:
         reader_ssf.monitor.db_save_enabled = False
-        print("[serve] db_save OFF")
     start()

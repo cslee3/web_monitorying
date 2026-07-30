@@ -288,7 +288,8 @@ def init_ssf_history(cur):
         last_price DOUBLE,
         change_pct DOUBLE,
         amt_mil    DOUBLE,
-        amt_shr    DOUBLE,
+        amt_shr1   DOUBLE,
+        amt_shr2   DOUBLE,
         sprd_score DOUBLE,
         mm_spread  VARCHAR(30),
         vol_score  DOUBLE,
@@ -314,6 +315,79 @@ def init_ssf_history(cur):
     print("ssf_history 테이블 준비 완료")
 
 
+# ── DIVIDEND 테이블 ────────────────────────────────────────────────────────
+# 초기 데이터 원본: dividend/dividend_export.csv (flat CSV, utf-8-sig).
+# 공시일시 연도가 DIVIDEND_FROM_YEAR 이상인 행만 적재. 구분(MM/ARB)·자회사공시 컬럼 포함.
+DIVIDEND_CSV       = os.path.join(BASE_DIR, "dividend", "dividend_export.csv")
+DIVIDEND_FROM_YEAR = 2026
+DIVIDEND_COLS = [
+    "acptno", "공시일시", "회사명", "종목코드", "시장", "배당종류", "주당배당금_보통",
+    "배당기준일", "배당구분", "공시제목", "공시주체", "주당배당금_종류", "주식배당_보통주",
+    "시가배당율_보통", "배당금총액", "이사회결의일", "원문URL", "collected_at",
+    "구분", "자회사공시",
+]
+
+
+def init_dividend(cur, conn):
+    cur.execute("""
+    CREATE TABLE IF NOT EXISTS dividend (
+        id                INT AUTO_INCREMENT PRIMARY KEY,
+        acptno            VARCHAR(30)  NOT NULL,
+        `공시일시`         VARCHAR(30),
+        `회사명`           VARCHAR(150),
+        `종목코드`         VARCHAR(10),
+        `시장`             VARCHAR(20),
+        `배당종류`         VARCHAR(50),
+        `주당배당금_보통`   VARCHAR(50),
+        `배당기준일`       VARCHAR(30),
+        `배당구분`         VARCHAR(50),
+        `공시제목`         VARCHAR(500),
+        `공시주체`         VARCHAR(150),
+        `주당배당금_종류`   VARCHAR(255),
+        `주식배당_보통주`   VARCHAR(50),
+        `시가배당율_보통`   VARCHAR(50),
+        `배당금총액`       VARCHAR(50),
+        `이사회결의일`     VARCHAR(30),
+        `원문URL`         VARCHAR(1000),
+        collected_at      VARCHAR(30),
+        `구분`             VARCHAR(10),
+        `자회사공시`       VARCHAR(5),
+        UNIQUE KEY uk_acptno (acptno),
+        INDEX idx_code  (`종목코드`),
+        INDEX idx_date  (`공시일시`),
+        INDEX idx_gubun (`구분`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    """)
+
+    if not os.path.exists(DIVIDEND_CSV):
+        print(f"dividend 테이블 준비 완료 (초기 데이터 없음: {DIVIDEND_CSV} 없음)")
+        return
+
+    # flat CSV 읽어 공시일시 연도가 DIVIDEND_FROM_YEAR 이상인 행만 취합
+    df = pd.read_csv(DIVIDEND_CSV, dtype=str, encoding="utf-8-sig")
+    df = df[df["공시일시"].astype(str).str[:4] >= str(DIVIDEND_FROM_YEAR)]
+    if df.empty:
+        print(f"dividend 테이블 준비 완료 (적재 대상 없음: {DIVIDEND_FROM_YEAR}년~)")
+        return
+    df = df.reindex(columns=DIVIDEND_COLS)
+    # 공시일시 오름차순(오래된 것 먼저)으로 적재 → 오는 순서대로 id 1,2,3…(신규는 뒤에 붙음)
+    df = df.sort_values(["공시일시", "acptno"], ascending=True,
+                        kind="stable").reset_index(drop=True)
+
+    rows = [tuple(None if pd.isna(r[c]) else str(r[c]) for c in DIVIDEND_COLS)
+            for _, r in df.iterrows()]
+
+    cols_sql = ",".join(f"`{c}`" for c in DIVIDEND_COLS)
+    ph       = ",".join(["%s"] * len(DIVIDEND_COLS))
+    upd      = ",".join(f"`{c}`=VALUES(`{c}`)" for c in DIVIDEND_COLS if c != "acptno")
+    cur.executemany(
+        f"INSERT INTO dividend ({cols_sql}) VALUES ({ph}) "
+        f"ON DUPLICATE KEY UPDATE {upd}", rows)
+    conn.commit()
+    print(f"dividend 테이블 준비 완료 + INSERT {len(rows)}행 "
+          f"(dividend_export.csv {DIVIDEND_FROM_YEAR}년~)")
+
+
 # ── 메인 ──────────────────────────────────────────────────────────────────
 if __name__ == "__main__":
     db = DBManager()
@@ -324,6 +398,7 @@ if __name__ == "__main__":
     # cur.execute("DROP TABLE IF EXISTS POSITION")
     # cur.execute("DROP TABLE IF EXISTS PREV_POSITION")
     # cur.execute("DROP TABLE IF EXISTS ssf_history")
+    # cur.execute("DROP TABLE IF EXISTS dividend")
     # conn.commit()
     # print("테이블 삭제 완료")
     # ────────────────────────────────────────────────────────────────────────
@@ -341,6 +416,7 @@ if __name__ == "__main__":
     init_position(cur, conn)
     init_prev_position(cur, conn)
     init_ssf_history(cur)
+    init_dividend(cur, conn)
 
     cur.close()
     conn.close()

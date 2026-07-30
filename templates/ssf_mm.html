@@ -5,7 +5,8 @@
 <title>SSF MM Dashboard</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { font-family: 'Segoe UI', sans-serif; font-size: 12px; background: #fff; }
+  html, body { height: 100%; }
+  body { font-family: 'Segoe UI', sans-serif; font-size: 11.9px; background: #fff; display: flex; flex-direction: column; overflow: hidden; }
 
   .info-bar {
     display: flex; align-items: center; gap: 20px;
@@ -24,19 +25,28 @@
   .dot.live { background: #2ecc71; }
   .dot.error { background: #e74c3c; }
 
-  .table-wrap { overflow: auto; height: calc(100vh - 30px); }
+  .table-wrap { overflow: auto; flex: 1; min-height: 0; display: flex; flex-direction: row; align-items: flex-start; gap: 10px; }
+  .mm-col  { flex: none; }
+  .idx-col { flex: none; display: flex; flex-direction: column; gap: 12px; padding-top: 2px; }
+  #idxWrap table { border-collapse: collapse; white-space: nowrap; outline: 1px solid #000; outline-offset: -1px; margin: 0; }
+  #idxWrap thead th { position: static; background: #DEE7ED; color: #000; font-weight: bold;
+    padding: 4px 6px; font-size: 11.9px; text-align: center; border: 1px solid #b6c2cc; border-bottom: 1px solid #000; }
+  #idxWrap td { padding: 2px 6px; border: 1px solid #e0e0e0; text-align: right; }
+  #idxWrap tr:hover td { background: #fffde7 !important; }
+  #idxWrap .total-row td { font-weight: bold; }
 
-  table { border-collapse: collapse; white-space: nowrap; }
+  table { border-collapse: collapse; white-space: nowrap; outline: 1px solid #000; outline-offset: -1px; margin-left: 3px; margin-top: 2px; }
   thead th {
-    background: #202123; color: #fff; padding: 4px 7px;
+    background: #DEE7ED; color: #000; font-weight: bold; padding: 3px 3px;
     position: sticky; top: 0; z-index: 5;
-    font-size: 11px; text-align: center; border: 1px solid #444;
+    font-size: 11.9px; text-align: center; border: 1px solid #b6c2cc; border-bottom: 1px solid #000;
     vertical-align: bottom;
   }
+  thead th.diff-hdr { background: #FFC000; }
   .th-sub { display: block; font-weight: normal; font-size: 9px; opacity: 0.65; margin-top: 2px; }
-  td { padding: 2px 6px; border: 1px solid #e0e0e0; }
+  td { padding: 2px 3px; border: 1px solid #e0e0e0; font-size: 11.9px; }
   tr:hover td { background: #fffde7 !important; }
-  .total-row td { background: #e2efda !important; font-weight: bold; }
+  .total-row td { font-weight: bold; border-top: 1px solid #000; border-bottom: 1px solid #000; box-shadow: inset 0 1px 0 #000; }
   .sep-row td { background: #f0f0f0; height: 5px; padding: 0; border: none; }
 
 
@@ -61,9 +71,26 @@
     border: 1px solid #999; border-radius: 3px;
     background: #fff; color: #333;
   }
+
+  .delta-alert-n { font-weight: bold; color: #333; }
+  .delta-alert-y { font-weight: bold; color: #cc0000; font-size: 16px; }
+
+  /* ── 상단 탭바 (대시보드와 일관) ── */
+  .db-tabs { display: flex; gap: 2px; background: #15315c; padding: 0 10px; flex-shrink: 0; }
+  .db-tabs .tab { padding: 7px 22px; color: #a8c4e8; font-family: 'Oswald','Segoe UI',sans-serif; font-size: 13px;
+                  letter-spacing: 1px; text-transform: uppercase; cursor: pointer; border-bottom: 3px solid transparent; text-decoration: none; }
+  .db-tabs .tab:hover { color: #fff; }
+  .db-tabs .tab.active { color: #fff; border-bottom-color: #f0c040; background: rgba(255,255,255,0.06); }
 </style>
 </head>
 <body>
+
+<div class="db-tabs">
+  <a class="tab" href="dashboard_main.html">Dashboard</a>
+  <a class="tab active" href="ssf_mm.html">SSF MM</a>
+  <a class="tab" href="sso_mm.html">SSO MM</a>
+  <a class="tab" href="dividend.html">Dividend</a>
+</div>
 
 <div class="info-bar" id="infoBar" style="display:none">
   <span class="dot" id="liveDot"></span>
@@ -72,46 +99,80 @@
   <div class="item">I/R: <span id="hIr"></span></div>
   <div class="item">Expiry1: <span id="hExp1"></span></div>
   <div class="item">Expiry2: <span id="hExp2"></span></div>
-  <div class="item"><span id="hU2"></span> <span id="hV2"></span></div>
-  <div class="item"><span id="hU3"></span> <span id="hV3"></span></div>
+  <div class="item">Delta Alert: <span id="hU3"></span></div>
+  <div class="item">Excel Updated: <span id="hV3"></span></div>
   <div class="updated">Updated: <span id="hUpdated">-</span></div>
   <button id="filterBtn" onclick="toggleFilter(1)">DIM 필터</button>
   <button id="filterBtn2" onclick="toggleFilter(2)">DIM 필터 2</button>
+  <button id="soundBtn" onclick="toggleSound()" style="color:#e67e22">🔔 소리 ON</button>
+  <span id="monState" style="font-size:11px;color:#2ecc71;font-weight:bold;">● 실행중</span>
 </div>
 
 <div id="status">데이터 로딩 중...</div>
 
 <div class="table-wrap" id="tableWrap" style="display:none">
-  <table>
-    <thead id="thead"></thead>
-    <tbody id="tbody"></tbody>
-  </table>
+  <div class="mm-col">
+    <table id="mmTable">
+      <thead id="thead"></thead>
+      <tbody id="tbody"></tbody>
+    </table>
+  </div>
+  <div class="idx-col" id="idxWrap"></div>
 </div>
 
 <script>
 let numCidx = new Set();
+
+function setMonState(running) {
+  const dot   = document.getElementById("liveDot");
+  const state = document.getElementById("monState");
+  if (running) {
+    if (state) { state.textContent = "● 실행중"; state.style.color = "#2ecc71"; }
+  } else {
+    if (dot)   { dot.className = "dot"; }
+    if (state) { state.textContent = "● 중지"; state.style.color = "#e74c3c"; }
+  }
+}
+
 let colOrder = [];
 let es = null;
 let wasError = false;
+let lastMsgTs = Date.now();   // 마지막 SSE 메시지 수신 시각
+let sseWatchdogId = null;     // 무신호 감지 재연결 타이머
 
 const DIM_STOCKS = new Set([
   "010950", // S-Oil
   "086280", // 현대글로비스
   "003230", // 삼양식품
-  "010060", // OCI홀딩스
   "008770", // 호텔신라
   "010130", // 고려아연
   "001800", // 오리온홀딩스
   "166090", // 하나머티리얼즈
   "108490", // 로보티즈
-  "033780", // KT&G
+  "017670", // SKT
   "011200", // HMM
+  "326030", // SK바이오팜
+  "010060", // OCI홀딩스
+  "298020", // 효성티앤씨
+  "222080", // 씨아이에스
+  "000810", // 삼성화재
+  "000150", // 두산
+  "011780", // 금호석유화학
+  "084370", // 유진테크
 ]);
 
 let filterMode = 0; // 0=전체, 1=DIM만, 2=비DIM만
 
 // stripe 배경 제외 컬럼: ColorScale(F/R/S/AB) + MM Spread Alert + Ex1/Ex2 Spread
-const STRIPE_SKIP_CIDX = new Set([4, 10, 16, 17, 20, 21, 23, 24, 26]);
+const STRIPE_SKIP_CIDX = new Set([0, 1, 4, 10, 16, 17, 20, 21, 23, 24, 26]);
+
+// 굵은 세로선(오른쪽 테두리) 적용 컬럼
+const VLINE_CIDX = new Set([1, 3, 4, 6, 7, 10, 11, 12, 13, 15, 17, 18, 19, 21, 22, 24]);
+
+// === idx(raw) 섹션 표시용 (ssf_mm2와 동일) ===
+const GRAY_HDRS      = new Set(["IdxCode", "IndexCode", "IndexName", "Fund", "Udly"]);
+const VLINE_HDRS     = new Set(["Fund", "Volume", "Udly"]);
+const VLINE_BOTH_HDRS= new Set(["△Shares"]);
 
 function setStripe(tr, isOdd) {
   tr.querySelectorAll("td").forEach((td, i) => {
@@ -130,6 +191,9 @@ function toggleFilter(mode) {
 }
 
 function applyFilter() {
+  // DIM 필터(1/2) 사용 시 우측 idx 표 숨김 → 전체 폭 축소
+  const idxWrap = document.getElementById("idxWrap");
+  if (idxWrap) idxWrap.style.display = filterMode === 0 ? "" : "none";
   const rows = document.querySelectorAll("#tbody tr");
   let visIdx = 0;
   rows.forEach(tr => {
@@ -186,9 +250,9 @@ function buildTable(d) {
   document.getElementById("hIr").textContent       = d.header.ir;
   document.getElementById("hExp1").textContent     = d.header.exp1;
   document.getElementById("hExp2").textContent     = d.header.exp2;
-  document.getElementById("hU2").textContent       = d.header.u2;
-  document.getElementById("hV2").textContent       = d.header.v2;
-  document.getElementById("hU3").textContent       = d.header.u3;
+  const alertEl = document.getElementById("hU3");
+  alertEl.textContent = d.header.u3;
+  alertEl.className = d.header.u3 === "Y" ? "delta-alert-y" : "delta-alert-n";
   document.getElementById("hV3").textContent       = d.header.v3;
   document.getElementById("hUpdated").textContent  = d.updated;
 
@@ -196,10 +260,28 @@ function buildTable(d) {
   const savedLeft = tw ? tw.scrollLeft : 0;
   const savedTop  = tw ? tw.scrollTop  : 0;
 
-  document.getElementById("thead").innerHTML =
-    "<tr>" + colOrder.map(c =>
-      `<th>${c.hdr}${c.sub ? `<span class="th-sub">${c.sub}</span>` : ""}</th>`
-    ).join("") + "</tr>";
+  // Amt Shr1 / Amt Shr2 → "Amt Shr" colspan=2 으로 묶기
+  const AMT_SHR_CIDX = new Set([5, 6]);
+  let theadHtml = "<tr>";
+  let i = 0;
+  while (i < colOrder.length) {
+    const c = colOrder[i];
+    if (c.cidx === 5) {
+      const vs = VLINE_CIDX.has(6) ? ' style="border-right:1px solid #000"' : "";
+      theadHtml += `<th colspan="2"${vs}>Amount<br>(Shares)</th>`;
+      i += 2; // cidx 5, 6 함께 소비
+    } else {
+      const cls = c.cidx === 13 ? ' class="diff-hdr"' : "";
+      const vs  = VLINE_CIDX.has(c.cidx) ? ' style="border-right:1px solid #000"' : "";
+      const raw = c.sub || c.hdr;
+      // MTM PnL(25) / Theo PnL(26) 는 1줄, 나머지는 첫 공백에서 2줄
+      const label = (c.cidx === 25 || c.cidx === 26) ? raw : raw.replace(" ", "<br>");
+      theadHtml += `<th${cls}${vs}>${label}</th>`;
+      i++;
+    }
+  }
+  theadHtml += "</tr>";
+  document.getElementById("thead").innerHTML = theadHtml;
 
   let html = "";
   for (let si = 0; si < mmSections.length; si++) {
@@ -213,12 +295,24 @@ function buildTable(d) {
       const row = sec.rows[ri];
       const lastPrice = parseFloat((row["2"]?.v || "0").replace(/,/g, "")) || 0;
       // const isDim = DIM_STOCKS.has(row["0"]?.v || "");
-      html += `<tr class="${meta.total ? "total-row" : ""}">`;
-      for (const { cidx } of colOrder) {
-        const cell = row[String(cidx)] || { v: "", color: "" };
-        html += makeTd(sec.id, ri, cidx, cell, lastPrice);
+      if (meta.total) {
+        // 합계: 앞 2칼럼(Stock+StockName) 병합, 라벨 가운데 정렬
+        const labelVal = [0, 1].map(c => row[String(c)]?.v || "").find(x => String(x).trim() !== "") || "";
+        let h = `<tr class="total-row"><td colspan="2" style="background:#e2efda;text-align:center;border-right:1px solid #000">${labelVal}</td>`;
+        for (let k = 2; k < colOrder.length; k++) {
+          const cidx = colOrder[k].cidx;
+          const cell = row[String(cidx)] || { v: "", color: "" };
+          h += makeTd(sec.id, ri, cidx, cell, lastPrice, true);
+        }
+        html += h + "</tr>";
+      } else {
+        html += `<tr>`;
+        for (const { cidx } of colOrder) {
+          const cell = row[String(cidx)] || { v: "", color: "" };
+          html += makeTd(sec.id, ri, cidx, cell, lastPrice, false);
+        }
+        html += "</tr>";
       }
-      html += "</tr>";
     }
     // 섹션 간 구분선 (마지막 섹션 제외)
     if (si < mmSections.length - 1) {
@@ -228,11 +322,207 @@ function buildTable(d) {
 
   document.getElementById("tbody").innerHTML = html;
 
+  buildIdxTables(d);
+
   document.getElementById("status").style.display    = "none";
   document.getElementById("infoBar").style.display   = "flex";
-  document.getElementById("tableWrap").style.display = "block";
+  document.getElementById("tableWrap").style.display = "flex";
+
+  lockColWidths();
+
+  // 재빌드(재연결 등) 후 행·idx(#idxWrap)를 현재 DIM 필터 상태에 항상 재동기화
+  // → 필터 풀림 + idx만 숨김 채 남는 불일치 방지
+  applyFilter();
 
   if (tw) { tw.scrollLeft = savedLeft; tw.scrollTop = savedTop; }
+}
+
+// idx(raw) 섹션 표 → 우측 #idxWrap (ssf_mm2 로직 포팅)
+function buildIdxTables(d) {
+  const idxSections = d.sections.filter(s => s.raw);
+  let html = "";
+  for (const sec of idxSections) {
+    const rows = sec.rows;
+    if (!rows.length) continue;
+
+    const headerVals = sec.has_header ? rows[0].map(c => c.v) : (sec.header || []);
+    const grayCi  = new Set();
+    const vlineCi = new Set();
+    let   deltaCi = -1;   // Delta 칼럼 위치(소리 알림용)
+    headerVals.forEach((h, i) => {
+      const name = String(h).trim();
+      if (GRAY_HDRS.has(name))  grayCi.add(i);
+      if (VLINE_HDRS.has(name)) vlineCi.add(i);
+      if (VLINE_BOTH_HDRS.has(name)) { vlineCi.add(i); if (i > 0) vlineCi.add(i - 1); }
+      if (name === "Delta") deltaCi = i;
+    });
+    if (sec.id === "idx6") headerVals.forEach((h, i) => {
+      if (["Delta", "Gamma", "Vol Score", "Sprd Score"].includes(String(h).trim())) vlineCi.add(i);
+    });
+    if (sec.id === "idx2" || sec.id === "idxS") grayCi.add(0);
+    if (sec.id === "idx2" || sec.id === "idxS" || sec.id === "idx7") vlineCi.add(0);
+
+    const startRow  = sec.has_header ? 1 : 0;
+    const theadHtml = headerVals.length
+      ? "<thead><tr>" + headerVals.map((h, i) =>
+          `<th${vlineCi.has(i) ? ' style="border-right:1px solid #000"' : ''}>${h}</th>`).join("") + "</tr></thead>"
+      : "";
+
+    const isIdx7 = sec.id === "idx7";
+    const SUBHDR_VALS = new Set(["△Amount", "Strike", "Theo PnL", "MTM PnL"]);
+    let tbody = "";
+    for (let ri = startRow; ri < rows.length; ri++) {
+      const row = rows[ri];
+      const isTotal = String((row[0] && row[0].v) || "").trim() === "합계";
+      if (isTotal) {
+        const span = Math.min(3, row.length);
+        const mergeVline = vlineCi.has(span - 1) ? ";border-right:1px solid #000" : "";
+        let cells = `<td colspan="${span}" style="background:#e2efda;text-align:center;box-shadow:inset 0 1px 0 #000${mergeVline}">합계</td>`;
+        for (let ci = span; ci < row.length; ci++) {
+          const vl = vlineCi.has(ci) ? "border-right:1px solid #000;" : "";
+          cells += `<td id="c-${sec.id}-${ri}-${ci}" style="background:#fff;box-shadow:inset 0 1px 0 #000;${vl}">${(row[ci] && row[ci].v) || ""}</td>`;
+        }
+        tbody += `<tr class="total-row">${cells}</tr>`;
+        continue;
+      }
+      const isCostRow = row.some(c => String((c && c.v) || "").trim() === "Cost");
+      const u0 = String((row[0] && row[0].v) || "").trim();
+      const topLine    = isCostRow || (sec.id === "idx6" && (u0 === "KSQ150" || ri === rows.length - 1));
+      const bottomLine = isCostRow || (sec.id === "idx3" && u0 === "K2G01P");
+      const _sh = [];
+      if (topLine)    _sh.push("inset 0 1px 0 #000");
+      if (bottomLine) _sh.push("inset 0 -1px 0 #000");
+      const boxShadow = _sh.length ? `box-shadow:${_sh.join(",")}` : "";
+      // 소리 알림 제외 종목(IdxName 기준, 공백 무시) → Delta 스캔 대상에서 뺌
+      const _rowName = String((row[1] && row[1].v) || "").replace(/\s/g, "");
+      const _noAlert = DELTA_ALERT_EXCLUDE.has(_rowName);
+      tbody += "<tr>" + row.map((cell, ci) => {
+        const v     = cell.v;
+        // idx6 병합: 앞 칸이 "Avg"면(AI:AJ 병합) 이 칸은 그리지 않음
+        if (sec.id === "idx6" && row[ci - 1] && String(row[ci - 1].v).trim() === "Avg") return "";
+        const bg    = cell.bg || "";
+        const alert = ci === 0 && v === "Alert";
+        const avgMerge = sec.id === "idx6" && String(v).trim() === "Avg";   // 이 칸을 2칸 병합
+        let style   = "";
+        const gray  = grayCi.has(ci) && !(isCostRow && ci < 2);
+        if (sec.id === "idx5" && SUBHDR_VALS.has(v)) style = "background:#DEE7ED;color:#000;font-weight:bold;text-align:center;box-shadow:" + ((v === "Theo PnL" || v === "MTM PnL") ? "inset 0 1px 0 #000" : "inset 0 1px 0 #000,inset 0 -1px 0 #000");
+        else if (isIdx7 && ci === 0) style = "background:#DEE7ED;color:#000;font-weight:bold";
+        else if (alert)         style = "background:#ffff00;color:#cc0000;font-weight:bold;text-align:center";
+        else if (bg)            style = `background:${bg}`;
+        else if (gray)          style = "background:#D9D9D9";
+        if (avgMerge)           style += (style ? ";" : "") + "text-align:center;font-weight:bold;background:#DEE7ED;border-bottom:1px solid #000";
+        if (vlineCi.has(ci) && !(isCostRow && String(v).trim() === "Cost"))
+                                style += (style ? ";" : "") + "border-right:1px solid #000";
+        if (boxShadow)          style += (style ? ";" : "") + boxShadow;   // 행 상단선(윗줄) 유지 — Avg 셀 포함
+        const grayAttr = gray ? ' data-gray="1"' : "";
+        const dAttr = (ci === deltaCi && !_noAlert) ? ' data-delta="1"' : "";
+        const cspan = avgMerge ? ' colspan="2"' : "";
+        return `<td id="c-${sec.id}-${ri}-${ci}"${cspan}${grayAttr}${dAttr}${style ? ` style="${style}"` : ""}>${v}</td>`;
+      }).join("") + "</tr>";
+    }
+
+    html += `<div class="table-section"><table>${theadHtml}<tbody>${tbody}</tbody></table></div>`;
+  }
+  document.getElementById("idxWrap").innerHTML = html;
+}
+
+// ── Delta 소리 알림: idx Delta(td[data-delta]) 절대값 > 임계면 삐 소리 ──
+const DELTA_ALERT_TH = 100;                 // 절대값 임계
+const DELTA_ALERT_EXCLUDE = new Set(["코스닥150"]);   // 소리 제외 종목(IdxName, 공백무시)
+let _soundOn = true, _wasDeltaAlert = false, _lastBeep = 0;   // 디폴트 ON, 버튼으로 OFF
+function beep() {
+  try {
+    const ctx = beep._c || (beep._c = new (window.AudioContext || window.webkitAudioContext)());
+    if (ctx.state === "suspended") ctx.resume();
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = "sine"; o.frequency.value = 880;
+    o.connect(g); g.connect(ctx.destination);
+    g.gain.setValueAtTime(0.25, ctx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+    o.start(); o.stop(ctx.currentTime + 0.35);
+  } catch (e) {}
+}
+function toggleSound() {
+  _soundOn = !_soundOn;
+  const b = document.getElementById("soundBtn");
+  if (b) { b.textContent = _soundOn ? "🔔 소리 ON" : "🔔 소리 OFF"; b.style.color = _soundOn ? "#e67e22" : ""; }
+  if (_soundOn) beep();   // 켤 때 오디오 활성화(브라우저 autoplay 해제) + 테스트음
+}
+function checkDeltaAlert() {
+  if (!_soundOn) { _wasDeltaAlert = false; return; }
+  let hit = false;
+  const cells = document.querySelectorAll('#idxWrap td[data-delta="1"]');
+  for (const td of cells) {
+    const n = parseFloat(String(td.textContent).replace(/,/g, ""));
+    if (!isNaN(n) && Math.abs(n) > DELTA_ALERT_TH) { hit = true; break; }
+  }
+  const now = Date.now();
+  if (hit && (!_wasDeltaAlert || now - _lastBeep > 60000)) { _lastBeep = now; beep(); }  // 넘는 순간 + 지속시 1분마다
+  _wasDeltaAlert = hit;
+}
+setInterval(checkDeltaAlert, 2000);   // 2초마다 현재 Delta 스캔(전체/증분 업데이트 모두 커버)
+
+// 디폴트 ON이라도 브라우저 autoplay 정책상 첫 사용자 상호작용 전엔 소리가 막힘.
+// 최초 클릭/키 입력 시 AudioContext 활성화(한 번만).
+function _unlockAudio() {
+  try {
+    const ctx = beep._c || (beep._c = new (window.AudioContext || window.webkitAudioContext)());
+    if (ctx.state === "suspended") ctx.resume();
+  } catch (e) {}
+  window.removeEventListener("pointerdown", _unlockAudio);
+  window.removeEventListener("keydown", _unlockAudio);
+}
+window.addEventListener("pointerdown", _unlockAudio);
+window.addEventListener("keydown", _unlockAudio);
+
+// 컬럼 폭을 빌드 시점(전체 행) 기준으로 고정 → DIM 필터로 행 숨겨도 폭 불변. Diff(cidx 13)는 1.2배.
+function lockColWidths() {
+  const table = document.getElementById("mmTable");
+  if (!table) return;
+  // 재측정 전 이전 고정폭 초기화 → 자연폭 기준으로 다시 측정(재연결 반복 시 폭 누적 방지)
+  table.style.tableLayout = "auto";
+  table.style.width = "";
+  table.style.minWidth = "";
+  table.style.maxWidth = "";
+  const oldCg = table.querySelector("colgroup");
+  if (oldCg) oldCg.remove();
+  let row = null;
+  for (const tr of document.getElementById("tbody").querySelectorAll("tr")) {
+    if (!tr.classList.contains("sep-row") && !tr.classList.contains("total-row")) { row = tr; break; }
+  }
+  if (!row) return;
+  const tds = row.children;
+  if (tds.length !== colOrder.length) return;
+  const cg = document.createElement("colgroup");
+  let total = 0;
+  for (let k = 0; k < tds.length; k++) {
+    let w = tds[k].getBoundingClientRect().width;
+    if (colOrder[k] && colOrder[k].cidx === 13) w *= 1.2;
+    w = Math.round(w);
+    const col = document.createElement("col");
+    col.style.width = w + "px";
+    cg.appendChild(col);
+    total += w;
+  }
+  table.insertBefore(cg, table.firstChild);
+  table.style.tableLayout = "fixed";
+  // 표 전체 폭도 픽셀로 못박음 → flex 레이아웃/필터로 행 숨겨도 폭 불변
+  table.style.width = total + "px";
+  table.style.minWidth = total + "px";
+  table.style.maxWidth = total + "px";
+}
+
+// 실시간 갱신으로 셀 내용이 잠긴 폭보다 넓어지면(예: 장중 PnL 자릿수 증가) 열 폭 재측정.
+// 넘치는 셀이 하나라도 있을 때만 재잠금 → 평소엔 안정(폭 흔들림 없음), 필요 시에만 확장.
+function maybeRelockWidths() {
+  const tbody = document.getElementById("tbody");
+  if (!tbody) return;
+  for (const tr of tbody.children) {
+    if (tr.classList.contains("sep-row")) continue;
+    for (const td of tr.children) {
+      if (td.scrollWidth > td.clientWidth + 2) { lockColWidths(); return; }
+    }
+  }
 }
 
 // F=4, R=16, S=17, AB=26 — ColorScale 그라디언트 적용 컬럼
@@ -265,9 +555,39 @@ function applySpreadStyle(td, sp, lastPrice) {
   td.style.fontWeight = s.fw;
 }
 
-function makeTd(sid, ri, cidx, cell, lastPrice) {
+function makeTd(sid, ri, cidx, cell, lastPrice, isTotal) {
   const styles = [];
-  styles.push(`text-align:${numCidx.has(cidx) ? "right" : "left"}`);
+  const align = cidx === 10 ? "center" : (numCidx.has(cidx) ? "right" : "left");
+  styles.push(`text-align:${align}`);
+
+  // Stock / StockName 회색 배경 (Excel #D9D9D9)
+  if (cidx === 0 || cidx === 1) styles.push("background:#D9D9D9");
+
+  // 굵은 세로선 (지정 컬럼 오른쪽)
+  if (VLINE_CIDX.has(cidx)) styles.push("border-right:1px solid #000");
+
+  // Change(%) 색상: 양수 빨강, 음수 파랑 (Excel 서식 동일)
+  if (cidx === 3) {
+    const n = parseFloat(String(cell.v).replace("%", "")) || 0;
+    if (n > 0)      styles.push("color:#ff0000");
+    else if (n < 0) styles.push("color:#0000ff");
+  }
+
+  // △Shares 색상: 음수 빨강, 양수 검정 (cidx 12)
+  if (cidx === 12) {
+    const n = parseFloat(String(cell.v).replace(/,/g, "")) || 0;
+    styles.push(n < 0 ? "color:#ff0000" : "color:#000");
+  }
+
+  // Amount(Shares) 음수 빨강 + 두 칸 동일 너비(8자리 수용) (cidx 5, 6)
+  if (cidx === 5 || cidx === 6) {
+    const n = parseFloat(String(cell.v).replace(/,/g, "")) || 0;
+    if (n < 0) styles.push("color:#ff0000");
+    styles.push("width:56px;min-width:56px;max-width:56px");
+  }
+
+  // Theo Basis 너비 ~1.2배 (cidx 19, 22)
+  if (cidx === 19 || cidx === 22) styles.push("min-width:50px");
 
   // ColorScale 배경 (F/Q/R/AA열)
   if (CS_CIDX.has(cidx) && cell.bg) {
@@ -289,36 +609,68 @@ function makeTd(sid, ri, cidx, cell, lastPrice) {
     if (s.fw)    styles.push(`font-weight:${s.fw}`);
   }
 
+  // 합계 행: "합계" 셀만 녹색, 나머지는 회색 (마지막에 push하여 배경 override)
+  if (isTotal) {
+    styles.push(`background:${String(cell.v).trim() === "합계" ? "#e2efda" : "#fff"}`);
+  }
+
   return `<td id="c-${sid}-${ri}-${cidx}" style="${styles.join(";")}">${cell.v}</td>`;
 }
 
 function connectStream() {
   if (es) es.close();
+  lastMsgTs = Date.now();
   es = new EventSource("/api/stream");
 
   es.onopen = () => {
+    lastMsgTs = Date.now();
     document.getElementById("liveDot").className = "dot";
     if (wasError) {
       wasError = false;
       fetch("/api/dashboard").then(r => r.ok ? r.json() : null)
         .then(d => { if (d && !d.error) buildTable(d); }).catch(() => {});
+    } else {
+      // 재연결 없이도 full_data의 updated 동기화
+      fetch("/api/dashboard").then(r => r.ok ? r.json() : null)
+        .then(d => { if (d && !d.error) document.getElementById("hUpdated").textContent = d.updated; })
+        .catch(() => {});
     }
   };
 
   es.onmessage = (e) => {
+    lastMsgTs = Date.now();
     const d = JSON.parse(e.data);
-    if (d.type === "connected") return;
-    applyChanges(d.cells, d.updated);
+    if (d.type === "connected") { setMonState(d.running); return; }
+    if (d.type === "monitor_paused")  { setMonState(false); return; }
+    if (d.type === "monitor_resumed") { setMonState(true);  return; }
+    applyChanges(d.cells, d.updated, d.header);
   };
 
   es.onerror = () => {
     document.getElementById("liveDot").className = "dot error";
     wasError = true;
   };
+
+  // 무신호 감지 → 자동 재연결 (서버는 ~1초마다 push하므로 12초 무신호면 연결 죽은 것)
+  if (!sseWatchdogId) {
+    sseWatchdogId = setInterval(() => {
+      if (Date.now() - lastMsgTs > 12000) {
+        document.getElementById("liveDot").className = "dot error";
+        wasError = true;
+        connectStream();
+      }
+    }, 4000);
+  }
 }
 
-function applyChanges(cells, updated) {
+function applyChanges(cells, updated, header) {
   document.getElementById("hUpdated").textContent = updated;
+  if (header) {
+    document.getElementById("hV3").textContent = header.v3;
+    const alertEl = document.getElementById("hU3");
+    alertEl.textContent = header.u3;
+    alertEl.className = header.u3 === "Y" ? "delta-alert-y" : "delta-alert-n";
+  }
 
   for (const { key, v, color, bg } of cells) {
     const parts = key.split("_");
@@ -326,13 +678,48 @@ function applyChanges(cells, updated) {
     const ri   = parts[1];
     const cidx = Number(parts[2]);
 
-    // ssf_mm.html은 MM 섹션만 처리
-    if (sid.startsWith("idx")) continue;
+    // idx(raw) 섹션 셀 갱신 (ssf_mm2 로직 포팅)
+    if (sid.startsWith("idx")) {
+      const itd = document.getElementById(`c-${sid}-${ri}-${parts[2]}`);
+      if (!itd) continue;
+      itd.textContent = v;
+      if (Number(parts[2]) === 0) {
+        if (v === "Alert") { itd.style.background = "#ffff00"; itd.style.color = "#cc0000"; itd.style.fontWeight = "bold"; }
+        else { itd.style.background = itd.dataset.gray ? "#D9D9D9" : ""; itd.style.color = ""; itd.style.fontWeight = ""; }
+      } else {
+        itd.style.background = bg || (itd.dataset.gray ? "#D9D9D9" : "");
+      }
+      continue;
+    }
 
     const td = document.getElementById(`c-${sid}-${ri}-${cidx}`);
     if (!td) continue;
 
     td.textContent = v;
+
+    // 합계 행: 값이 갱신돼도 회색 유지 ("합계" 셀은 녹색)
+    if (td.parentElement && td.parentElement.classList.contains("total-row")) {
+      td.style.background = String(v).trim() === "합계" ? "#e2efda" : "#fff";
+      continue;
+    }
+
+    // Change(%) 색상 실시간 적용 (양수 빨강, 음수 파랑)
+    if (cidx === 3) {
+      const n = parseFloat(String(v).replace("%", "")) || 0;
+      td.style.color = n > 0 ? "#ff0000" : (n < 0 ? "#0000ff" : "");
+    }
+
+    // △Shares 색상 실시간 적용 (음수 빨강, 양수 검정)
+    if (cidx === 12) {
+      const n = parseFloat(String(v).replace(/,/g, "")) || 0;
+      td.style.color = n < 0 ? "#ff0000" : "#000";
+    }
+
+    // Amount(Shares) 음수 빨강 실시간 (cidx 5, 6)
+    if (cidx === 5 || cidx === 6) {
+      const n = parseFloat(String(v).replace(/,/g, "")) || 0;
+      td.style.color = n < 0 ? "#ff0000" : "";
+    }
 
     // ColorScale 배경 실시간 갱신
     if (CS_CIDX.has(cidx)) {
@@ -360,6 +747,8 @@ function applyChanges(cells, updated) {
     }
 
   }
+
+  maybeRelockWidths();
 
   const dot = document.getElementById("liveDot");
   dot.classList.add("live");

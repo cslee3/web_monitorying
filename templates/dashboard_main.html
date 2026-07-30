@@ -1,0 +1,529 @@
+﻿<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <title>GlobalMM Dashboard</title>
+  <link href="https://fonts.googleapis.com/css2?family=Oswald:wght@300;400;500&display=swap" rel="stylesheet">
+  <script src="chart.umd.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Consolas', monospace;
+      background: #f0f2f5;
+      color: #1a1a1a;
+      font-size:11px;
+    }
+
+    /* ── 전체 레이아웃 ── */
+    .db-header {
+      background: #1a3a6a;
+      color: #fff;
+      padding: 8px 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .db-header h1 { font-size:19px; font-weight: 400; font-family: 'Oswald', sans-serif; letter-spacing: 1px; }
+    .db-tabs .meta { font-size: 10px; color: #a8c4e8; margin-left: auto; display: flex; align-items: center; padding-right: 4px; }
+    .db-tabs .time { color: #f0c040; font-size:10px; }
+
+    .db-tabs { display: flex; align-items: center; gap: 2px; background: #15315c; padding: 0 10px; flex-shrink: 0; }
+    /* 페이지 전체 표 숫자만 1px 작게 (라벨 제외) — 숫자 셀은 Times New Roman */
+    td[style*="Times New Roman"],
+    .trend-tbl-wrap tbody td:not(.lab) { font-size: 15px !important; }
+    /* Outstanding·Stock Basis 데이터 행 줄무늬 제거 → 전부 흰색(헤더 파란줄만 색) */
+    .stock-body tr:nth-child(even) td { background: transparent !important; }
+    .db-tabs .tab { padding: 7px 22px; color: #a8c4e8; font-family: 'Oswald','Segoe UI',sans-serif; font-size: 13px;
+                    letter-spacing: 1px; text-transform: uppercase; cursor: pointer; border-bottom: 3px solid transparent; text-decoration: none; }
+    .db-tabs .tab:hover { color: #fff; }
+    .db-tabs .tab.active { color: #fff; border-bottom-color: #f0c040; background: rgba(255,255,255,0.06); }
+
+    .db-body { padding: 10px; display: flex; flex-direction: column; gap: 10px; }
+
+    /* ── 상단 3분할 ── */
+    .top-row { display: grid; grid-template-columns: 574px 1fr; gap: 10px; align-items: stretch; }
+    .top-right { display: flex; flex-direction: column; gap: 10px; }
+    .top-right .card { display: flex; flex-direction: column; overflow: hidden; }
+    .top-right .card.card-pnl-trend { flex: 6; }
+    .top-right .card.card-out-trend { flex: 4; }
+    .card-out-trend .trend-tbl-wrap { max-height: 160px; }
+    .card-out-trend .trend-tbl-wrap thead th,
+    .card-out-trend .trend-tbl-wrap tbody td { padding: 6px 8px; font-family: 'Oswald', sans-serif; font-weight: 400 !important; font-size:16px; text-transform: uppercase; }
+    .card-out-trend .trend-tbl-wrap thead th { font-weight: 300 !important; }
+    .card-out-trend .trend-tbl-wrap thead th,
+    .card-out-trend .trend-tbl-wrap tbody td.lab { font-size:14px !important; }
+    .card-pnl-trend .trend-chart-wrap { flex: 1; min-height: 192px; }
+    .card-pnl-trend .trend-tbl-wrap { flex: 1; max-height: none; overflow-y: hidden; }
+    .card-pnl-trend .trend-tbl-wrap table { height: 100%; }
+    .card-pnl-trend .trend-tbl-wrap thead th,
+    .card-pnl-trend .trend-tbl-wrap tbody td { padding: 6px 8px; font-family: 'Oswald', sans-serif; text-transform: uppercase; font-weight: 400 !important; font-size:16px; }
+    .card-pnl-trend .trend-tbl-wrap thead th,
+    .card-pnl-trend .trend-tbl-wrap thead th.lab { font-size:14px !important; font-weight: 300 !important; }
+    .card-pnl-trend .trend-tbl-wrap tbody td.lab { font-size:15px !important; font-weight: 300 !important; text-transform: capitalize !important; }
+    .top-right .card iframe { flex: 1; border: none; width: 100%; height: 100%; }
+    .card-stock { flex: 0 0 auto; }
+    .stock-body { padding: 8px 12px 12px; font-family: 'Segoe UI', sans-serif; }
+    .bottom-row .card-out-trend { display: flex; flex-direction: column; height: 300px; }
+
+    /* ── PnL Report 카드 내부 스타일 (scoped) ── */
+    .pnl-report { font-family: 'Segoe UI', sans-serif; padding: 8px 12px; }
+    .pnl-report .rpt-meta { color: #aaa; font-size:10px; margin-bottom: 8px; }
+    .pnl-report table { border-collapse: collapse; table-layout: fixed; }
+    .pnl-report td { border: none; padding: 4px 6px; font-size:16px; font-variant-numeric: tabular-nums; text-align: center; color: #1a1a1a; }
+    .pnl-report td.num { text-align: right; }
+    .pnl-report td.neg-val { color: #c8000a; }
+    .pnl-report col.c-cat { width: 50px; }
+    .pnl-report col.c-sub { width: 41px; }
+    .pnl-report col.c-num { width: 70px; }
+    .pnl-report tr:nth-child(even) td { background: transparent; }
+    .pnl-report tr:hover td { background: transparent !important; }
+
+    /* ── 하단 전체폭 ── */
+    .bottom-row { display: grid; grid-template-columns: 1fr; gap: 10px; }
+
+    /* ── 공통 카드 ── */
+    .card {
+      background: #fff;
+      border: 1px solid #d0daea;
+      border-radius: 4px;
+      overflow: hidden;
+    }
+    .card-header {
+      background: #e8f5e8;
+      border-bottom: 1px solid #c2dfc2;
+      padding: 5px 10px;
+      font-size:17px;
+      font-weight: 400;
+      font-family: 'Oswald', sans-serif;
+      font-weight: 500;
+      color: #1a1a1a;
+      letter-spacing: 1px;
+      text-transform: uppercase;
+    }
+    .card-header::first-letter {
+      text-transform: uppercase;
+    }
+    .card-body { padding: 8px 10px; }
+
+    /* ── KPI 카드 ── */
+    .kpi-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px; }
+    .kpi {
+      background: #f4f7fc;
+      border: 1px solid #d0daea;
+      border-radius: 3px;
+      padding: 6px 8px;
+    }
+    .kpi-label { font-size: 9px; color: #7a8a9a; letter-spacing: 0.8px; text-transform: uppercase; margin-bottom: 2px; }
+    .kpi-val { font-size:17px; font-weight: 500; font-variant-numeric: tabular-nums; line-height: 1.1; }
+    .kpi-sub { font-size: 9px; color: #999; margin-top: 2px; }
+
+    /* ── 테이블 공통 ── */
+    .scroll-x { overflow-x: auto; }
+    table { border-collapse: collapse; white-space: nowrap; width: 100%; }
+    th {
+      background: #e8eef8;
+      color: #3a5a8a;
+      font-size: 10px;
+      padding: 3px 7px;
+      text-align: right;
+      border-bottom: 1px solid #c8d8ee;
+      border-right: 1px solid #dce8f4;
+      position: sticky;
+      top: 0;
+      z-index: 1;
+    }
+    th:first-child { text-align: left; }
+    th:last-child { border-right: none; }
+    td {
+      padding: 2px 7px;
+      text-align: right;
+      border-bottom: 1px solid #eef2f8;
+      border-right: 1px solid #eef2f8;
+      font-variant-numeric: tabular-nums;
+    }
+    td:first-child { text-align: left; }
+    td:last-child { border-right: none; }
+    tr:nth-child(even) td { background: #f6f9fd; }
+    tr:hover td { background: #eaf0fb !important; }
+    tr.total-row td {
+      background: #e0e8f4 !important;
+      color: #1a3a6a;
+      font-weight: 500;
+      border-top: 1px solid #9ab8d8;
+    }
+
+    /* ── 양수/음수 색상 (한국 증권 관례) ── */
+    .pos { color: #c8000a; font-weight: 500; }
+    .neg { color: #0042c8; font-weight: 500; }
+    .zero { color: #aaa; }
+
+    /* ── 차트 영역 ── */
+    .chart-wrap { padding: 8px 10px; position: relative; height: 180px; }
+
+    /* ── Trend 카드 내부 (scoped) ── */
+    .trend-body { display: flex; flex-direction: column; flex: 1; overflow: hidden; padding: 6px 10px 4px; min-height: 0; font-family: 'Segoe UI', sans-serif; }
+    .trend-lgrow { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; margin-bottom: 4px; flex-shrink: 0; }
+    .trend-lg { display: flex; flex-wrap: wrap; gap: 10px; font-size:11px; color: #1a1a1a; }
+    .trend-lg span { display: inline-flex; align-items: center; gap: 4px; }
+    .trend-lg .sw { width: 9px; height: 9px; border-radius: 2px; display: inline-block; }
+    .trend-lg .ln { width: 14px; height: 3px; border-radius: 2px; display: inline-block; }
+    .trend-sub { font-size:11px; color: #1a1a1a; flex-shrink: 0; }
+    .trend-chart-wrap { position: relative; flex: 1; min-height: 0; }
+    .trend-tbl-wrap { flex-shrink: 0; overflow-x: auto; max-height: 90px; overflow-y: auto; font-family: 'Times New Roman', serif; font-weight: 400; }
+    .trend-tbl-wrap table { border-collapse: collapse; width: 100%; table-layout: fixed; white-space: nowrap; }
+    .trend-tbl-wrap thead th { font-size:16px; font-weight: 400; color: #1a1a1a; text-align: right; padding: 3px 8px; border: none; border-bottom: 1px solid #cfcfca; background: #f4f6f9; position: sticky; top: 0; }
+    .trend-tbl-wrap thead th.lab { text-align: left; }
+    .trend-tbl-wrap tbody tr { background: transparent; }
+    .trend-tbl-wrap tbody td { font-size:16px; font-weight: 400; text-align: right; padding: 3px 8px; border: none; background: transparent; font-variant-numeric: tabular-nums; color: #1a1a1a; }
+    .trend-tbl-wrap tbody td:not(.lab) { font-family: 'Times New Roman', serif; }
+    .trend-tbl-wrap tbody td.lab { text-align: left; color: #1a1a1a; font-size:16px; }
+    .trend-tbl-wrap tr.t-sum td { font-weight: 400; }
+    .trend-tbl-wrap tr.group-end td { border-bottom: 1px solid #cfcfca; }
+    .trend-tbl-wrap td.t-pos { color: #a32d2d; }
+    .trend-tbl-wrap td.t-neg { color: #185fa5; }
+    .trend-tbl-wrap td.t-muted { color: #1a1a1a; }
+
+    /* ── Daily 테이블 영역 제한 ── */
+    .daily-table-wrap { max-height: 160px; overflow-y: auto; }
+
+    /* ── MM 테이블 ── */
+    .mm-table-wrap { max-height: 260px; overflow-y: auto; }
+
+    /* ── badge ── */
+    .badge {
+      display: inline-block;
+      padding: 1px 5px;
+      border-radius: 2px;
+      font-size: 9px;
+    }
+    .badge-live { background: #e6f4ea; color: #1a6a30; border: 1px solid #4caf50; }
+    .badge-warn { background: #fff3cd; color: #856404; border: 1px solid #ffc107; }
+
+    /* ── 숫자 자간 ── */
+    .pnl-report td[style*="Times New Roman"] { letter-spacing: -0.5px; }
+    .card-pnl-trend .trend-tbl-wrap tbody td:not(.lab),
+    .card-out-trend .trend-tbl-wrap tbody td:not(.lab) { letter-spacing: -0.5px; }
+  </style>
+</head>
+<body>
+
+<div class="db-tabs">
+  <a class="tab active" href="dashboard_main.html">Dashboard</a>
+  <a class="tab" href="ssf_mm.html" id="tabSSF">SSF MM</a>
+  <a class="tab" href="sso_mm.html" id="tabSSO">SSO MM</a>
+  <a class="tab" href="dividend.html" id="tabDIV">Dividend</a>
+  <div class="meta">
+    <span class="time" id="clock"></span>
+    &nbsp;&nbsp;<span class="badge-live badge" id="liveBadge">LIVE</span>
+  </div>
+</div>
+<script>
+// 권한(tier) 조회 → DASH(첫 탭만)면 SSF MM / SSO MM 탭 숨김
+fetch('/api/access').then(r => r.json()).then(d => {
+  if (d && d.tier === 'dash') {
+    const s = document.getElementById('tabSSF'); if (s) s.style.display = 'none';
+    const o = document.getElementById('tabSSO'); if (o) o.style.display = 'none';
+  }
+}).catch(() => {});
+</script>
+
+<div class="db-body">
+
+  <!-- ── 상단 3분할 ── -->
+  <div class="top-row">
+
+    <!-- [1] PnL Report (from PnL_Report_20260625.html) -->
+    <div class="card">
+      <div class="card-header"><span style="text-transform:none;">Profit &amp; Loss Statement</span></div>
+      <div class="pnl-report">
+
+        <table style="width:100%;border-collapse:collapse;table-layout:fixed;font-family:'Oswald',sans-serif;font-weight:400;">
+<colgroup><col style="width:110px"><col style="width:80px"><col style="width:120px"><col style="width:120px"><col style="width:120px"></colgroup>
+<tbody>
+<tr style="background:#dce8f4;"><td colspan="2" style="padding:4px 8px;font-size:14px;color:#1a1a1a;letter-spacing:1.5px;text-transform:uppercase;">Book PL</td><td style="text-align:center;padding:4px 8px;font-size:14px;color:#1a1a1a;letter-spacing:1px;">DTD</td><td style="text-align:center;padding:4px 8px;font-size:14px;color:#1a1a1a;letter-spacing:1px;">MTD</td><td style="text-align:center;padding:4px 8px;font-size:14px;color:#1a1a1a;letter-spacing:1px;">YTD</td></tr>
+<tr><td rowspan="2" style="text-align:center;vertical-align:middle;font-size:15px;color:#1a1a1a;text-transform:capitalize;font-weight:300;border-bottom:1px solid #e8eef8;">MM</td><td style="text-align:center;font-size:15px;color:#1a1a1a;text-transform:capitalize;font-weight:300;padding:3px 6px;">Stock</td><td style="text-align:right;padding:3px 8px;font-family:'Times New Roman',serif;font-size:16px;color:#c8000a;">- 24</td><td style="text-align:right;padding:3px 8px;font-family:'Times New Roman',serif;font-size:16px;color:#c8000a;">- 36</td><td style="text-align:right;padding:3px 8px;font-family:'Times New Roman',serif;font-size:16px;color:#c8000a;">- 381</td></tr>
+<tr style="border-bottom:1px solid #e8eef8;"><td style="text-align:center;font-size:15px;color:#1a1a1a;text-transform:capitalize;font-weight:300;padding:3px 6px;">Index</td><td style="text-align:right;padding:3px 8px;font-family:'Times New Roman',serif;font-size:16px;color:#c8000a;">- 58</td><td style="text-align:right;padding:3px 8px;font-family:'Times New Roman',serif;font-size:16px;color:#c8000a;">- 76</td><td style="text-align:right;padding:3px 8px;font-family:'Times New Roman',serif;font-size:16px;color:#1a1a1a;">323</td></tr>
+<tr><td rowspan="2" style="text-align:center;vertical-align:middle;font-size:15px;color:#1a1a1a;text-transform:capitalize;font-weight:300;border-bottom:1px solid #e8eef8;">Arb</td><td style="text-align:center;font-size:15px;color:#1a1a1a;text-transform:capitalize;font-weight:300;padding:3px 6px;">Stock</td><td style="text-align:right;padding:3px 8px;font-family:'Times New Roman',serif;font-size:16px;color:#c8000a;">- 17</td><td style="text-align:right;padding:3px 8px;font-family:'Times New Roman',serif;font-size:16px;color:#1a1a1a;">4,064</td><td style="text-align:right;padding:3px 8px;font-family:'Times New Roman',serif;font-size:16px;color:#1a1a1a;">14,292</td></tr>
+<tr style="border-bottom:1px solid #e8eef8;"><td style="text-align:center;font-size:15px;color:#1a1a1a;text-transform:capitalize;font-weight:300;padding:3px 6px;">Warrant</td><td style="text-align:right;padding:3px 8px;font-family:'Times New Roman',serif;font-size:16px;color:#1a1a1a;">-</td><td style="text-align:right;padding:3px 8px;font-family:'Times New Roman',serif;font-size:16px;color:#1a1a1a;">-</td><td style="text-align:right;padding:3px 8px;font-family:'Times New Roman',serif;font-size:16px;color:#1a1a1a;">1,538</td></tr>
+<tr style="background:#e8e8e8;border-top:1px solid #b0c8e4;"><td colspan="2" style="text-align:left;padding:4px 8px;font-size:14px;color:#1a1a1a;"></td><td style="text-align:right;padding:4px 8px;font-family:'Times New Roman',serif;font-size:16px;color:#c8000a;">- 99</td><td style="text-align:right;padding:4px 8px;font-family:'Times New Roman',serif;font-size:16px;color:#1a1a1a;">3,952</td><td style="text-align:right;padding:4px 8px;font-family:'Times New Roman',serif;font-size:16px;color:#1a1a1a;">15,772</td></tr>
+<tr style="height:8px;"><td colspan="5"></td></tr>
+<tr style="background:#dce8f4;"><td colspan="5" style="padding:4px 8px;font-size:14px;color:#1a1a1a;letter-spacing:1.5px;text-transform:uppercase;">Market PL</td></tr>
+<tr><td rowspan="2" style="text-align:center;vertical-align:middle;font-size:15px;color:#1a1a1a;text-transform:capitalize;font-weight:300;border-bottom:1px solid #e8eef8;">MM</td><td style="text-align:center;font-size:15px;color:#1a1a1a;text-transform:capitalize;font-weight:300;padding:3px 6px;">Stock</td><td style="text-align:right;padding:3px 8px;font-family:'Times New Roman',serif;font-size:16px;color:#c8000a;">- 287</td><td style="text-align:right;padding:3px 8px;font-family:'Times New Roman',serif;font-size:16px;color:#c8000a;">- 227</td><td style="text-align:right;padding:3px 8px;font-family:'Times New Roman',serif;font-size:16px;color:#c8000a;">- 821</td></tr>
+<tr style="border-bottom:1px solid #e8eef8;"><td style="text-align:center;font-size:15px;color:#1a1a1a;text-transform:capitalize;font-weight:300;padding:3px 6px;">Index</td><td style="text-align:right;padding:3px 8px;font-family:'Times New Roman',serif;font-size:16px;color:#c8000a;">- 149</td><td style="text-align:right;padding:3px 8px;font-family:'Times New Roman',serif;font-size:16px;color:#c8000a;">- 1,161</td><td style="text-align:right;padding:3px 8px;font-family:'Times New Roman',serif;font-size:16px;color:#c8000a;">- 762</td></tr>
+<tr><td rowspan="2" style="text-align:center;vertical-align:middle;font-size:15px;color:#1a1a1a;text-transform:capitalize;font-weight:300;border-bottom:1px solid #e8eef8;">Arb</td><td style="text-align:center;font-size:15px;color:#1a1a1a;text-transform:capitalize;font-weight:300;padding:3px 6px;">Stock</td><td style="text-align:right;padding:3px 8px;font-family:'Times New Roman',serif;font-size:16px;color:#c8000a;">- 2,886</td><td style="text-align:right;padding:3px 8px;font-family:'Times New Roman',serif;font-size:16px;color:#1a1a1a;">16,001</td><td style="text-align:right;padding:3px 8px;font-family:'Times New Roman',serif;font-size:16px;color:#1a1a1a;">13,134</td></tr>
+<tr style="border-bottom:1px solid #e8eef8;"><td style="text-align:center;font-size:15px;color:#1a1a1a;text-transform:capitalize;font-weight:300;padding:3px 6px;">Warrant</td><td style="text-align:right;padding:3px 8px;font-family:'Times New Roman',serif;font-size:16px;color:#1a1a1a;">-</td><td style="text-align:right;padding:3px 8px;font-family:'Times New Roman',serif;font-size:16px;color:#1a1a1a;">-</td><td style="text-align:right;padding:3px 8px;font-family:'Times New Roman',serif;font-size:16px;color:#1a1a1a;">1,538</td></tr>
+<tr style="background:#e8e8e8;border-top:1px solid #b0c8e4;"><td colspan="2" style="text-align:left;padding:4px 8px;font-size:14px;color:#1a1a1a;"></td><td style="text-align:right;padding:4px 8px;font-family:'Times New Roman',serif;font-size:16px;color:#c8000a;">- 3,322</td><td style="text-align:right;padding:4px 8px;font-family:'Times New Roman',serif;font-size:16px;color:#1a1a1a;">14,613</td><td style="text-align:right;padding:4px 8px;font-family:'Times New Roman',serif;font-size:16px;color:#1a1a1a;">13,089</td></tr>
+<tr style="height:10px;"><td colspan="5"></td></tr>
+<tr><td colspan="5" style="height:10px;border-top:4px double #1a3a6a;"></td></tr>
+<tr style="background:#dce8f4;"><td colspan="5" style="padding:4px 8px;font-size:14px;color:#1a1a1a;letter-spacing:1.5px;text-transform:uppercase;">Funding Cost</td></tr>
+<tr><td rowspan="2" style="text-align:center;vertical-align:middle;font-size:15px;color:#1a1a1a;text-transform:capitalize;font-weight:300;border-bottom:1px solid #e8eef8;">MM</td><td style="text-align:center;font-size:15px;color:#1a1a1a;text-transform:capitalize;font-weight:300;padding:3px 6px;">Stock</td><td style="text-align:right;padding:3px 8px;font-family:'Times New Roman',serif;font-size:16px;color:#1a1a1a;">6</td><td style="text-align:right;padding:3px 8px;font-family:'Times New Roman',serif;font-size:16px;color:#1a1a1a;">135</td><td style="text-align:right;padding:3px 8px;font-family:'Times New Roman',serif;font-size:16px;color:#1a1a1a;">871</td></tr>
+<tr style="border-bottom:1px solid #e8eef8;"><td style="text-align:center;font-size:15px;color:#1a1a1a;text-transform:capitalize;font-weight:300;padding:3px 6px;">Index</td><td style="text-align:right;padding:3px 8px;font-family:'Times New Roman',serif;font-size:16px;color:#1a1a1a;">2</td><td style="text-align:right;padding:3px 8px;font-family:'Times New Roman',serif;font-size:16px;color:#1a1a1a;">82</td><td style="text-align:right;padding:3px 8px;font-family:'Times New Roman',serif;font-size:16px;color:#1a1a1a;">753</td></tr>
+<tr><td rowspan="2" style="text-align:center;vertical-align:middle;font-size:15px;color:#1a1a1a;text-transform:capitalize;font-weight:300;border-bottom:1px solid #e8eef8;">Arb</td><td style="text-align:center;font-size:15px;color:#1a1a1a;text-transform:capitalize;font-weight:300;padding:3px 6px;">Stock</td><td style="text-align:right;padding:3px 8px;font-family:'Times New Roman',serif;font-size:16px;color:#1a1a1a;">70</td><td style="text-align:right;padding:3px 8px;font-family:'Times New Roman',serif;font-size:16px;color:#1a1a1a;">2,260</td><td style="text-align:right;padding:3px 8px;font-family:'Times New Roman',serif;font-size:16px;color:#1a1a1a;">6,410</td></tr>
+<tr style="border-bottom:1px solid #e8eef8;"><td style="text-align:center;font-size:15px;color:#1a1a1a;text-transform:capitalize;font-weight:300;padding:3px 6px;">Warrant</td><td style="text-align:right;padding:3px 8px;font-family:'Times New Roman',serif;font-size:16px;color:#1a1a1a;">-</td><td style="text-align:right;padding:3px 8px;font-family:'Times New Roman',serif;font-size:16px;color:#1a1a1a;">-</td><td style="text-align:right;padding:3px 8px;font-family:'Times New Roman',serif;font-size:16px;color:#1a1a1a;">187</td></tr>
+<tr style="background:#e8e8e8;border-top:1px solid #b0c8e4;"><td colspan="2" style="text-align:left;padding:4px 8px;font-size:14px;color:#1a1a1a;"></td><td style="text-align:right;padding:4px 8px;font-family:'Times New Roman',serif;font-size:16px;color:#1a1a1a;">78</td><td style="text-align:right;padding:4px 8px;font-family:'Times New Roman',serif;font-size:16px;color:#1a1a1a;">2,478</td><td style="text-align:right;padding:4px 8px;font-family:'Times New Roman',serif;font-size:16px;color:#1a1a1a;">8,220</td></tr>
+<tr style="height:10px;"><td colspan="5"></td></tr>
+<tr><td colspan="5" style="height:10px;border-top:4px double #1a3a6a;"></td></tr>
+</tbody>
+        </table>
+      </div>
+    </div>
+
+<div class="top-right">
+    <!-- [2] PnL Trend -->
+    <div class="card card-pnl-trend">
+      <div class="card-header"><span style="text-transform:none;">PL Trend</span></div>
+      <div class="trend-body">
+        <script>window.PNL_DATA = {"months": ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], "series": {"합계": [-309, -125, 830, 180, 2929, 8315.17, 3952.02, null, null, null, null, null]}, "tableRows": [{"label": "MM", "sub": "Stock", "vals": [-212, -275, -286, 51, 116, 261.51, -36.05, null, null, null, null, null], "ytd": -380.55}, {"label": "", "sub": "Index", "vals": [-180, -59, 745, 73, -627, 446.26, -75.52, null, null, null, null, null], "ytd": 322.74}, {"label": "Arb", "sub": "Stock", "vals": [0, 0, 371, 56, 2915, 6886.41, 4063.59, null, null, null, null, null], "ytd": 14292}, {"label": "", "sub": "Warrant", "vals": [83, 209, 0, 0, 525, 721, 0, null, null, null, null, null], "ytd": 1538}, {"label": "합계", "sub": "", "vals": [-309, -125, 830, 180, 2929, 8315.17, 3952.02, null, null, null, null, null], "ytd": 15772.19}], "basedate": "2026-07-29", "unit": "단위 백만원"};</script>
+        <div class="trend-chart-wrap"><canvas id="pnlChart"></canvas></div>
+        <div class="trend-tbl-wrap"><div id="pnl-tbl"></div></div>
+      </div>
+    </div>
+
+    <!-- [3] Outstanding · Stock Basis — 완전히 분리된 2 카드 -->
+    <div class="stock-cards" style="display:flex; gap:10px; align-items:stretch; flex:0 0 auto;">
+      <!-- Outstanding (실시간) 1/3 -->
+      <div class="card" style="flex:1;">
+        <div class="card-header"><span style="text-transform:none;">Outstanding</span></div>
+        <div class="stock-body">
+          <table style="border-collapse:collapse;font-family:'Oswald',sans-serif;font-size:15px;table-layout:fixed;width:100%;">
+            <colgroup><col style="width:120px"><col></colgroup>
+            <tr style="background:#dce8f4;">
+              <td style="padding:4px 8px;font-size:14px;color:#1a1a1a;letter-spacing:1px;text-transform:uppercase;text-align:center;">Item</td>
+              <td style="padding:4px 8px;font-size:14px;color:#1a1a1a;letter-spacing:1px;text-align:center;">Value</td>
+            </tr>
+            <tr>
+              <td style="padding:3px 8px;font-size:15px;color:#1a1a1a;font-weight:300;text-align:center;">Book Value</td>
+              <td id="ov_book" style="padding:3px 8px;text-align:center;font-family:'Times New Roman',serif;font-size:16px;">-</td>
+            </tr>
+            <tr>
+              <td style="padding:3px 8px;font-size:15px;color:#1a1a1a;font-weight:300;text-align:center;border-top:1px solid #eef2f8;">Market Value</td>
+              <td id="ov_eval" style="padding:3px 8px;text-align:center;font-family:'Times New Roman',serif;font-size:16px;border-top:1px solid #eef2f8;">-</td>
+            </tr>
+          </table>
+        </div>
+      </div>
+      <!-- Stock Basis / Spread 2/3 -->
+      <div class="card" style="flex:2;">
+        <div class="card-header"><span style="text-transform:none;">Stock Basis / Spread</span></div>
+        <div class="stock-body">
+          <table style="border-collapse:collapse;font-family:'Oswald',sans-serif;font-size:15px;table-layout:fixed;">
+            <colgroup><col style="width:80px"><col style="width:74px"><col style="width:74px"><col style="width:74px"><col style="width:74px"></colgroup>
+            <tr style="background:#dce8f4;">
+              <td style="padding:4px 8px;font-size:14px;color:#1a1a1a;letter-spacing:1px;text-transform:uppercase;text-align:center;">Stock</td>
+              <td style="padding:4px 8px;font-size:14px;color:#1a1a1a;letter-spacing:1px;text-transform:uppercase;text-align:center;">Basis</td>
+              <td style="padding:4px 8px;font-size:14px;color:#1a1a1a;letter-spacing:1px;text-align:center;">RATIO(bp)</td>
+              <td style="padding:4px 8px;font-size:14px;color:#1a1a1a;letter-spacing:1px;text-transform:uppercase;text-align:center;">Spread</td>
+              <td style="padding:4px 8px;font-size:14px;color:#1a1a1a;letter-spacing:1px;text-align:center;">RATIO(bp)</td>
+            </tr>
+            <tr>
+              <td style="padding:3px 8px;font-size:15px;color:#1a1a1a;font-weight:300;text-align:center;border-top:1px solid #c8d0dc;">SK Hynix</td>
+              <td id="hy_basis"  style="padding:3px 8px;text-align:center;font-family:'Times New Roman',serif;font-size:16px;border-top:1px solid #c8d0dc;"></td>
+              <td id="hy_bratio" style="padding:3px 8px;text-align:center;font-family:'Times New Roman',serif;font-size:16px;border-top:1px solid #c8d0dc;"></td>
+              <td id="hy_spread" style="padding:3px 8px;text-align:center;font-family:'Times New Roman',serif;font-size:16px;border-top:1px solid #c8d0dc;"></td>
+              <td id="hy_sratio" style="padding:3px 8px;text-align:center;font-family:'Times New Roman',serif;font-size:16px;border-top:1px solid #c8d0dc;"></td>
+            </tr>
+            <tr>
+              <td style="padding:3px 8px;font-size:15px;color:#1a1a1a;font-weight:300;text-align:center;">SEC</td>
+              <td id="sec_basis"  style="padding:3px 8px;text-align:center;font-family:'Times New Roman',serif;font-size:16px;"></td>
+              <td id="sec_bratio" style="padding:3px 8px;text-align:center;font-family:'Times New Roman',serif;font-size:16px;"></td>
+              <td id="sec_spread" style="padding:3px 8px;text-align:center;font-family:'Times New Roman',serif;font-size:16px;"></td>
+              <td id="sec_sratio" style="padding:3px 8px;text-align:center;font-family:'Times New Roman',serif;font-size:16px;"></td>
+            </tr>
+          </table>
+        </div>
+      </div>
+    </div>
+    </div><!-- /top-right -->
+
+  </div><!-- /top-row -->
+
+
+  <!-- ── 하단: Outstanding Trend (전체폭, 길게) ── -->
+  <div class="bottom-row">
+    <div class="card card-out-trend">
+      <div class="card-header"><span style="text-transform:none;">Outstanding Trend</span></div>
+      <div class="trend-body">
+        <script>window.OUT_DATA = {"months": ["07-02", "07-03", "07-06", "07-07", "07-08", "07-09", "07-10", "07-13", "07-14", "07-15", "07-16", "07-17", "07-20", "07-21", "07-22", "07-23", "07-24", "07-27", "07-28", "07-29"], "rows": ["Book Value", "Market Value"], "series": {"Book Value": [11357.76, 11119.83, 10855.95, 10641.61, 9235.39, 7032.29, 6834.49, 6881.86, 8536.18, 8515.7, 8204.14, 8204.14, 8141.54, 8246.73, 8401.5, 8441.32, 8466.05, 8517.1, 8612.7, 8732.51], "Market Value": [12709.69, 13695.62, 12946.24, 11946.85, 9764.56, 7767.59, 7618.3, 6552.47, 8470.51, 9141.5, 7896.14, 7896.14, 7496.07, 7893.35, 8048.42, 8472.18, 7854.51, 8103.1, 7098.88, 6627.1]}, "ytd": {"장부금액": null, "평가금액": null}, "basedate": "2026-07-29", "unit": "단위 억"};</script>
+        <div class="trend-chart-wrap"><canvas id="outChart"></canvas></div>
+        <div class="trend-tbl-wrap"><div id="out-tbl"></div></div>
+      </div>
+    </div>
+  </div>
+
+</div><!-- /db-body -->
+
+<script>
+/* ── 시계 ── */
+function updateClock() {
+  const now = new Date();
+  document.getElementById('clock').textContent =
+    now.toLocaleDateString('ko-KR') + ' ' +
+    now.toLocaleTimeString('ko-KR', {hour12: false});
+}
+updateClock();
+setInterval(updateClock, 1000);
+
+/* ── 공통 유틸 ── */
+const pnlMonths = ['25.Jul','25.Aug','25.Sep','25.Oct','25.Nov','25.Dec',
+                   '26.Jan','26.Feb','26.Mar','26.Apr','26.May','26.Jun'];
+function fmt(v) { return (v >= 0 ? '+' : '') + v.toLocaleString(); }
+function cls(v) { return v > 0 ? 'pos' : v < 0 ? 'neg' : 'zero'; }
+
+/* ── Outstanding Trend 샘플 데이터 ── */
+const outData   = [42100, 43800, 40200, 44500, 46200, 45000,
+                   47300, 44100, 48600, 51200, 49800, 46724];
+const outCounts = [28, 29, 27, 30, 30, 29, 31, 28, 30, 32, 31, 30];
+
+
+/* ── PnL Trend 차트 & 테이블 ── */
+(function(){
+  var D = window.PNL_DATA;
+  var POS='#a32d2d', NEG='#185fa5', MUTED='#5f5e5a';
+  var SUM_CLR='#E0A82E';
+  function fmt(v){ if(v==null) return ''; var r=Math.round(v); return r<0 ? '- '+Math.abs(r).toLocaleString() : r.toLocaleString(); }
+
+  /* cumsum */
+  function cumsum(arr){ var s=0,out=[]; arr.forEach(function(v){ if(v==null){out.push(null);}else{s+=v;out.push(Math.round(s*100)/100);} }); return out; }
+  var cum = cumsum(D.series['합계']);
+  var _L=cum.filter(function(v){return v!=null;});
+  var Lmax=Math.max.apply(null,[0].concat(_L))*1.12, Lmin=Math.min.apply(null,[0].concat(_L))*1.12;
+
+  var pnlChartInst = new Chart(document.getElementById('pnlChart'), {
+    data: { labels: ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'], datasets: [
+      { type:'line', label:'Book PnL', data:cum,
+        borderColor:SUM_CLR, backgroundColor:'rgba(224,168,46,0.12)',
+        borderWidth:2.5, pointRadius:3, fill:true, tension:0.3 }
+    ]},
+    options: { responsive:true, maintainAspectRatio:false,
+      plugins: { legend:{display:false},
+        tooltip:{ mode:'index', intersect:false,
+          callbacks:{ label:function(c){ return c.dataset.label+': '+(c.parsed.y==null?'–':Math.round(c.parsed.y).toLocaleString()); } } } },
+      scales: {
+        x: { ticks:{font:{size:9},color:MUTED}, grid:{color:'rgba(0,0,0,0.05)'} },
+        y: { display:false, min:Lmin, max:Lmax }
+      } }
+  });
+
+  /* table */
+  var ENG_MONTHS=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  var rows = D.tableRows || [];
+  var thM = ENG_MONTHS.map(function(m){return '<th style="text-align:center">'+m+'</th>';}).join('');
+  var body = '';
+  rows.forEach(function(r, i){
+    var isSum=(r.label==='합계');
+    var nextR = rows[i+1];
+    var isGroupStart = r.sub && r.label !== '' && nextR && nextR.label === '' && nextR.sub;
+    var isGroupCont  = r.sub && r.label === '';
+    var LS = 'class="lab" style="color:#1a1a1a;text-align:center"';
+    var labelCell;
+    var LSm = 'class="lab" style="color:#1a1a1a;text-align:center;vertical-align:middle;border-bottom:1px solid #cfcfca"';
+    if (isGroupStart) {
+      labelCell = '<td '+LSm+' rowspan="2">'+r.label+'</td><td '+LS+'>'+r.sub+'</td>';
+    } else if (isGroupCont) {
+      labelCell = '<td '+LS+'>'+r.sub+'</td>';
+    } else if (r.sub) {
+      labelCell = '<td '+LS+'>'+r.label+'</td><td '+LS+'>'+r.sub+'</td>';
+    } else {
+      labelCell = '<td '+LS+' colspan="2">'+(isSum?'Book PL':r.label)+'</td>';
+    }
+    var cells = (r.vals||[]).map(function(v){
+      var s = v==null?'':v>0?'color:#1a1a1a':v<0?'color:#c8000a':'';
+      return '<td'+(s?' style="'+s+'"':'')+'>'+fmt(v)+'</td>';
+    }).join('');
+    var ytdS = r.ytd==null?'':(r.ytd>0?'color:#1a1a1a':'color:#c8000a');
+    var cls = isSum ? 't-sum' : (isGroupCont ? 'group-end' : '');
+    var rowStyle = isSum ? ' style="background:#f0f0f0 !important;"' : '';
+    body += '<tr class="'+cls+'"'+rowStyle+'>'+labelCell+cells+'<td'+(ytdS?' style="'+ytdS+'"':'')+'>'+fmt(r.ytd)+'</td></tr>';
+  });
+  var colsPnl = '<colgroup><col style="width:55px"><col style="width:40px">'+Array(12).fill('<col style="width:58px">').join('')+'<col style="width:65px"></colgroup>';
+  document.getElementById('pnl-tbl').innerHTML =
+    '<table style="table-layout:fixed;width:100%">'+colsPnl+'<thead><tr><th class="lab" colspan="2"></th>'+thM+"<th style=\"text-align:center\">2026'</th></tr></thead><tbody>"+body+'</tbody></table>';
+})();
+
+/* ── Outstanding Trend 차트 & 테이블 (마지막 Market Value = AL43 실시간) ── */
+(function(){
+  var D = window.OUT_DATA;
+  var MUTED='#5f5e5a';
+  var C = {'Book Value':'#0C447C','Market Value':'#1D9E75'};
+  function fmt(v){ return (v==null)?'':Math.round(v).toLocaleString(); }
+
+  // 평가금액(Market Value)의 가장 최근월(마지막 non-null) 인덱스 — AL43 실시간 갱신 대상
+  var EVAL='Market Value', evalArr=D.series[EVAL]||[], latestIdx=-1;
+  for(var _i=evalArr.length-1;_i>=0;_i--){ if(evalArr[_i]!=null){ latestIdx=_i; break; } }
+
+  var ds = D.rows.map(function(n){
+    return { type:'line', label:n, data:(D.series[n]||[]).slice(),
+             borderColor:C[n]||'#888', backgroundColor:C[n]||'#888',
+             borderWidth:2, pointRadius:2, pointHoverRadius:4, tension:0.25, fill:false, spanGaps:false };
+  });
+  var outChartInst = new Chart(document.getElementById('outChart'), {
+    data: { labels:D.months, datasets:ds },
+    options: { responsive:true, maintainAspectRatio:false,
+      plugins:{ legend:{display:false},
+        tooltip:{ mode:'index', intersect:false,
+          callbacks:{ label:function(c){ return c.dataset.label+': '+(c.parsed.y==null?'–':Math.round(c.parsed.y).toLocaleString()); } } } },
+      scales:{
+        x:{ ticks:{font:{size:9},color:MUTED}, grid:{display:false} },
+        y:{ display:false }
+      } }
+  });
+
+  /* table */
+  var thM = D.months.map(function(m){return '<th style="text-align:center">'+m+'</th>';}).join('');
+  var body = D.rows.map(function(n){
+    var cells = (D.series[n]||[]).map(function(v,i){
+      var idAttr = (n===EVAL && i===latestIdx) ? ' id="evalCell"' : '';
+      return '<td'+idAttr+'>'+fmt(v)+'</td>';
+    }).join('');
+    return '<tr><td class="lab" style="color:'+(C[n]||MUTED)+';text-align:center">'+n+'</td>'+cells+'</tr>';
+  }).join('');
+  var colsOut = '<colgroup><col style="width:95px">'+Array(D.months.length).fill('<col>').join('')+'</colgroup>';
+  document.getElementById('out-tbl').innerHTML =
+    '<table style="table-layout:fixed;width:100%">'+colsOut+'<thead><tr><th class="lab"></th>'+thM+'</tr></thead><tbody>'+body+'</tbody></table>';
+
+  // ── Outstanding 미니카드(실시간): Book Value=AL42, Market Value=AL43 (Global MM 전용) ──
+  // 재무손익 일별값을 baseline으로 넣지 않음 — 오직 AL42/AL43만 표시(연결 전엔 '-')
+  function _ovset(id,v){ var el=document.getElementById(id); if(!el) return;
+    if(v==null || (typeof v==='number' && Math.abs(v)>=2e9)) return;   // 쓰레기/null이면 직전값 유지
+    el.textContent=Math.round(v).toLocaleString(); el.style.color=(v<0)?'#c8000a':'#1a1a1a'; }
+  function applyOut(h){   // Book=AL42, Market=AL43 실시간
+    _ovset('ov_book', h.book_latest);
+    _ovset('ov_eval', h.eval_latest);
+  }
+  // 종목 Basis/Ratio/Spread/Ratio (실시간) — header.hy_*·sec_* (Global MM AF/AG 38·42, 39·43); 셀 id == header key
+  function _skbad(v){ return v==null || (typeof v==='number' && Math.abs(v) >= 2e9); }   // null·Excel오류값(쓰레기)
+  var _skLast = {};                                                                       // 셀별 마지막 정상값(클라 캐시)
+  function applySK(h){   // 8칸 모두 정수; 쓰레기값은 직전 정상값 유지, 이력 없으면 '-', 음수 빨강
+    ['hy_basis','hy_bratio','hy_spread','hy_sratio','sec_basis','sec_bratio','sec_spread','sec_sratio'].forEach(function(k){
+      var el=document.getElementById(k); if(!el) return;
+      var v=h[k];
+      if(!_skbad(v)) _skLast[k] = v;               // 정상값만 기억
+      var s = _skLast[k];
+      if(s==null){ el.textContent='-'; el.style.color='#1a1a1a'; }
+      else {
+        el.textContent = (typeof s==='number') ? Math.round(s).toLocaleString() : s;
+        el.style.color = (typeof s==='number' && s<0) ? '#c8000a' : '#1a1a1a';
+      }
+    });
+  }
+  // 차트/일별표는 아침 export 스냅샷. 실시간: 종목표(applySK) + Outstanding 표 Market Value(applyOut, AL43)
+  function applyHeader(h){ if(!h) return; applySK(h); applyOut(h); }
+  fetch('/api/dashboard').then(function(r){ return r.ok?r.json():null; })
+    .then(function(d){ if(d) applyHeader(d.header); }).catch(function(){});
+  // LIVE 배지 = 실제 SSE 연결 상태
+  function setLive(on){
+    var b=document.getElementById('liveBadge'); if(!b) return;
+    b.textContent = on ? 'LIVE' : 'OFFLINE';
+    b.className = on ? 'badge badge-live' : 'badge badge-warn';
+  }
+  setLive(false);
+  try{
+    var _es = new EventSource('/api/stream');
+    _es.onopen = function(){ setLive(true); };
+    _es.onerror = function(){ setLive(false); };
+    _es.onmessage = function(e){ setLive(true); try{ var d=JSON.parse(e.data); applyHeader(d && d.header); }catch(_e){} };
+  }catch(_e){ setLive(false); }
+})();
+</script>
+</body>
+</html>

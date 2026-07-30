@@ -16,24 +16,36 @@ import pywintypes
 _COM_BUSY = {-2147418111, -2147417846}
 
 from common import BASE_DIR, BOOK_NAME, _num, _colorscale_bg
+from logger import get_logger
+log = get_logger(__name__)
 
 # ── 컬럼 정의 ──────────────────────────────────────────────────────────────
 # (Excel 1-based 열 번호, 화면 헤더 텍스트, 값 포매터 함수)
 # cidx = row_data 0-based 인덱스 (범위 시작열 기준)
 # B3:M9 기준: B=0, C=1, D=2, E=3, F=4, G=5, H=6, I=7, J=8, K=9, L=10, M=11
+def _score(v):
+    """Opt Score — 숫자면 소수3자리(예: 0.223), Excel 오류(#DIV/0! 등)·빈값은 '-'."""
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return "-" if abs(v) >= 2_000_000_000 else _num(v, 3)
+    s = str(v).strip() if v is not None else ""
+    return s if (s and not s.startswith("#")) else "-"
+
+
+# 2026-07 Option_DashBoard 레이아웃 변경: J열(cidx8)에 'Opt Score' 신설 → Theo PnL(K/9)·MTM(M/11) 밀림
 COLS = [
     (0,  "StockCode",  lambda v: str(v) if v else ""),
     (1,  "StockName",  lambda v: str(v) if v else ""),
-    (2,  "Delta",      lambda v: _num(v, 0)),
+    (2,  "Delta",      lambda v: _num(v, 2)),
     (4,  "%Gamma",     lambda v: _num(v, 2)),
-    (6,  "Volume_Cnt",     lambda v: _num(v, 0)),
-    (7,  "Volume_Amt",     lambda v: _num(v, 0)),
-    (8,  "Theo PnL",   lambda v: _num(v, 0)),
-    (10, "MTM PnL",    lambda v: _num(v, 0)),
+    (6,  "Qty",        lambda v: _num(v, 0)),
+    (7,  "Volume",     lambda v: _num(v, 0)),
+    (8,  "Opt Score",  _score),
+    (9,  "Theo PnL",   lambda v: _num(v, 0)),
+    (11, "MTM PnL",    lambda v: _num(v, 0)),
 ]
 
 NUM_CIDX  = {c[0] for c in COLS if c[0] not in (0, 1)}
-COLORSCALE_CIDX = {8, 10}  # Theo PnL, MTM PnL
+COLORSCALE_CIDX = {9, 11}  # Theo PnL, MTM PnL
 
 # ── 상세 컬럼 정의 (B11:Q350 기준, cidx = B열 0-based) ──────────────────
 # 종목 소계 / 선물 / 옵션 행을 동일 컬럼 구조로 flat하게 처리
@@ -75,6 +87,35 @@ class SsoMonitor:
         self._clients       = []
         self._full_lock     = threading.Lock()
         self._full_data     = None
+        self._running        = False  # 기본값: 중지 (터미널에서 r 입력으로 시작)
+        self._read_ok        = False  # 마지막 Excel 읽기 성공 여부
+        self._last_status_ts = 0
+        self._changes_since  = 0
+        self._wake           = threading.Event()
+
+    # ── 모니터 시작/중지 ──────────────────────────────────────────────────
+
+    def pause(self):
+        self._running = False
+        self._push(json.dumps({"type": "monitor_paused", "mon": "sso"}))
+
+    def resume(self):
+        self._running = True
+        self._wake.set()
+        self._push(json.dumps({"type": "monitor_resumed", "mon": "sso"}))
+
+    def is_running(self):
+        return self._running
+
+    def _print_status(self):
+        now_str  = datetime.datetime.now().strftime("%H:%M:%S")
+        run_str  = "SSO:실행중" if self._running else "SSO:중지"
+        xl_str   = "Excel:OK" if self._read_ok else "Excel:대기"
+        with self._clients_lock:
+            n_clients = len(self._clients)
+        changes = self._changes_since
+        self._changes_since = 0
+        log.info(f"{run_str} | {xl_str} | 클라이언트:{n_clients} | 변경:{changes}건/30s")
 
     # ── 클라이언트 큐 관리 ────────────────────────────────────────────────
 
@@ -105,16 +146,15 @@ class SsoMonitor:
     # ── Excel 워크시트 참조 획득 ──────────────────────────────────────────
 
     def _get_ws(self):
-        """win32com ROT에서 Option_DashBoard 시트 직접 참조."""
-        path = os.path.join(BASE_DIR, BOOK_NAME)
-        try:
-            com_wb = win32com.client.GetObject(path)
-            return com_wb.Sheets("Option_DashBoard")
-        except Exception:
-            pass
-        xl = win32com.client.Dispatch("Excel.Application")
-        com_wb = xl.Workbooks.Open(path)
-        return com_wb.Sheets("Option_DashBoard")
+        """실행 중인 Excel에서 BOOK_NAME 워크북을 이름으로 찾아 Option_DashBoard 시트 반환.
+        GetObject(path) 대신 GetActiveObject 사용 — OneDrive 경로 불일치 문제 회피.
+        """
+        xl = win32com.client.GetActiveObject("Excel.Application")
+        for i in range(1, xl.Workbooks.Count + 1):
+            wb = xl.Workbooks.Item(i)
+            if wb.Name == BOOK_NAME:
+                return wb.Sheets("Option_DashBoard")
+        raise RuntimeError(f"'{BOOK_NAME}' 파일이 Excel에서 열려있지 않음")
 
     # ── 상세 데이터 파싱 (3초 캐시) ──────────────────────────────────────
 
@@ -167,12 +207,12 @@ class SsoMonitor:
             detail[current_stock]["rows"].append({"type": row_type, "cells": cells})
 
         if not detail:
-            print("[sso_monitor] _parse_detail: no rows parsed (check B11:Q350 range)")
+            log.warning("_parse_detail: no rows parsed (check B11:Q350 range)")
         return detail
 
     # ── 전체 데이터 읽기 ──────────────────────────────────────────────────
 
-    def _read_full(self, ws):
+    def _read_full(self, ws, with_detail=True):
         all_vals = ws.Range("B3:M9").Value
 
         # ColorScale 컬럼별 min/max 사전 계산
@@ -205,7 +245,7 @@ class SsoMonitor:
             "num_cidx": list(NUM_CIDX),
             "rows":     rows,
             "updated":  datetime.datetime.now().strftime("%H:%M:%S"),
-            "detail":   self._parse_detail(ws),
+            "detail":   self._parse_detail(ws) if with_detail else None,
         }
         return result
 
@@ -215,20 +255,40 @@ class SsoMonitor:
         pythoncom.CoInitialize()
         prev_data = None
         ws        = None
+        _last_detail_ts = 0.0   # 상세범위(무거움)는 ~1초마다만 읽음
+        _cached_detail  = {}
 
         while True:
+            if not self._running:
+                if ws is not None:
+                    ws        = None   # COM 참조 해제
+                    prev_data = None
+                    self._read_ok = False
+                self._wake.wait(timeout=0.5)
+                self._wake.clear()
+                continue
+
             try:
                 if ws is None:
                     ws = self._get_ws()
-                data    = self._read_full(ws)
+                _now = time.time()
+                _read_detail = (_now - _last_detail_ts) >= 1.0
+                data    = self._read_full(ws, with_detail=_read_detail)
+                if _read_detail:
+                    _last_detail_ts = _now
+                    _cached_detail  = data["detail"]
+                else:
+                    data["detail"] = _cached_detail
+                self._read_ok = True
                 now_str = datetime.datetime.now().strftime("%H:%M:%S")
 
                 if prev_data is None:
                     with self._full_lock:
                         self._full_data = data
                     prev_data = data
-                    print("[sso_monitor] initial load done")
-                    time.sleep(1.0)
+                    log.warning("initial load done")
+                    self._wake.wait(timeout=1.0)
+                    self._wake.clear()
                     continue
 
                 changes = []
@@ -253,25 +313,34 @@ class SsoMonitor:
                 with self._full_lock:
                     self._full_data = data
                 self._push(json.dumps({"cells": changes, "updated": now_str}))
+                self._changes_since += len(changes)
                 if changes:
-                    print(f"[sso_monitor] {now_str} — pushed {len(changes)} changes")
+                    log.info(f"{now_str} — pushed {len(changes)} changes")
+
+                if time.time() - self._last_status_ts >= 30:
+                    self._print_status()
+                    self._last_status_ts = time.time()
 
                 prev_data = data
 
             except pywintypes.com_error as e:
                 hresult = e.args[0] if e.args else 0
                 if hresult in _COM_BUSY:
-                    time.sleep(0.5)
+                    self._wake.wait(timeout=0.5)
+                    self._wake.clear()
                     continue
-                print(f"[sso_monitor] com_error: {e}")
+                log.error(f"com_error: {e}")
+                self._read_ok = False
                 prev_data = None
                 ws        = None
             except Exception as e:
-                print(f"[sso_monitor] error: {e}")
+                log.error(f"error: {e}")
+                self._read_ok = False
                 prev_data = None
                 ws        = None
 
-            time.sleep(1.0)
+            self._wake.wait(timeout=0.05)
+            self._wake.clear()
 
 
 monitor = SsoMonitor()
@@ -308,16 +377,20 @@ _DETAIL_COLS = [
     (22, "P.Trade PnL", "right"),
 ]
 
-def generate_html(out_path=None, open_browser=True):
+def generate_html(out_path=None, open_browser=True, _data=None):
     """
     Option_DashBoard 탭을 한 번 읽어 정적 HTML 스냅샷을 생성.
     요약 테이블 + 전 종목 상세 테이블 인라인 포함.
+    _data: 이미 읽어둔 데이터 dict. None이면 Excel COM에서 직접 읽음.
     """
     if out_path is None:
         out_path = os.path.join(BASE_DIR, "templates", "sso_snapshot.html")
 
-    ws   = monitor._get_ws()
-    data = monitor._read_full(ws)
+    if _data is not None:
+        data = _data
+    else:
+        ws   = monitor._get_ws()
+        data = monitor._read_full(ws)
     now  = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
     # ── 요약 테이블 ──────────────────────────────────────────────────────
@@ -367,9 +440,9 @@ def generate_html(out_path=None, open_browser=True):
 <style>
   body {{ margin:0; padding:8px; font-family:'Segoe UI',sans-serif; font-size:12px; }}
   .ts {{ text-align:right; color:#888; font-size:11px; margin-bottom:6px; }}
-  table {{ border-collapse:collapse; white-space:nowrap; }}
-  th {{ background:#202123; color:#fff; padding:4px 8px; font-size:11px;
-        text-align:center; border:1px solid #444; }}
+  table {{ border-collapse:collapse; white-space:nowrap; outline:1px solid #000; outline-offset:-1px; }}
+  th {{ background:#DEE7ED; color:#000; font-weight:bold; padding:4px 8px; font-size:11px;
+        text-align:center; border:1px solid #b6c2cc; border-bottom:1px solid #000; }}
   td {{ padding:2px 8px; border:1px solid #e0e0e0; }}
   tr:hover td {{ background:#fffde7 !important; }}
 </style></head><body>
@@ -380,7 +453,7 @@ def generate_html(out_path=None, open_browser=True):
 
     with open(out_path, "w", encoding="utf-8") as f:
         f.write(html)
-    print(f"[reader_sso] saved → {out_path}")
+    log.info(f"saved → {out_path}")
     if open_browser:
         webbrowser.open("file:///" + out_path.replace("\\", "/"))
 

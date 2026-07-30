@@ -11,7 +11,7 @@
   .info-bar {
     display: flex; align-items: center; gap: 20px;
     padding: 5px 10px; background: #eef2f6; border-bottom: 1px solid #d0d8e0;
-    position: sticky; top: 0; z-index: 20;
+    position: sticky; top: 33px; z-index: 20;
   }
   .dot { width:8px; height:8px; border-radius:50%; background:#ccc;
          display:inline-block; margin-right:6px; transition:background .2s; }
@@ -21,10 +21,10 @@
 
   /* ── 공통 테이블 ──────────────────────────────────────── */
   .tbl-wrap { overflow: auto; }
-  table { border-collapse: collapse; white-space: nowrap; }
+  table { border-collapse: collapse; white-space: nowrap; outline: 1px solid #000; outline-offset: -1px; }
   thead th {
-    background: #202123; color: #fff; padding: 4px 8px;
-    font-size: 11px; text-align: center; border: 1px solid #444;
+    background: #DEE7ED; color: #000; font-weight: bold; padding: 4px 8px;
+    font-size: 11px; text-align: center; border: 1px solid #b6c2cc; border-bottom: 1px solid #000;
     position: sticky; top: 0; z-index: 5;
   }
   td { padding: 2px 8px; border: 1px solid #e0e0e0; font-size: 12px; }
@@ -75,14 +75,30 @@
   tr.row-atm:hover td { background: #fffde7 !important; }
 
   #status { padding: 40px; text-align: center; color: #888; font-size: 14px; }
+
+  /* ── 상단 탭바 (대시보드와 일관) ── */
+  .db-tabs { display: flex; gap: 2px; background: #15315c; padding: 0 10px; flex-shrink: 0;
+             position: sticky; top: 0; z-index: 30; }
+  .db-tabs .tab { padding: 7px 22px; color: #a8c4e8; font-family: 'Oswald','Segoe UI',sans-serif; font-size: 13px;
+                  letter-spacing: 1px; text-transform: uppercase; cursor: pointer; border-bottom: 3px solid transparent; text-decoration: none; }
+  .db-tabs .tab:hover { color: #fff; }
+  .db-tabs .tab.active { color: #fff; border-bottom-color: #f0c040; background: rgba(255,255,255,0.06); }
 </style>
 </head>
 <body>
+
+<div class="db-tabs">
+  <a class="tab" href="dashboard_main.html">Dashboard</a>
+  <a class="tab" href="ssf_mm.html">SSF MM</a>
+  <a class="tab active" href="sso_mm.html">SSO MM</a>
+  <a class="tab" href="dividend.html">Dividend</a>
+</div>
 
 <div class="info-bar" id="infoBar" style="display:none">
   <span class="dot" id="liveDot"></span>
   <div style="font-size:11px; font-weight:bold;">SSO MM</div>
   <div class="updated">Updated: <span id="hUpdated">-</span></div>
+  <span id="monState" style="font-size:11px;color:#2ecc71;font-weight:bold;">● 실행중</span>
 </div>
 
 <div id="status">데이터 로딩 중...</div>
@@ -111,7 +127,19 @@
 
 <script>
 /* ── 상태 ─────────────────────────────────────────────────────────── */
-const CS_CIDX    = new Set([8, 10]);  // Theo PnL, MTM PnL
+const CS_CIDX    = new Set([9, 11]);  // Theo PnL, MTM PnL (Opt Score 신설로 밀림)
+
+function setMonState(running) {
+  const dot   = document.getElementById("liveDot");
+  const state = document.getElementById("monState");
+  if (running) {
+    if (state) { state.textContent = "● 실행중"; state.style.color = "#2ecc71"; }
+  } else {
+    if (dot)   { dot.className = "dot"; }
+    if (state) { state.textContent = "● 중지"; state.style.color = "#e74c3c"; }
+  }
+}
+
 let numCidx      = new Set();
 let colOrder     = [];
 let es           = null;
@@ -191,11 +219,15 @@ function buildButtons(d) {
 }
 
 /* ── SSE ──────────────────────────────────────────────────────────── */
+let lastMsgTs = Date.now();
+let sseWatchdogId = null;
 function connectStream() {
   if (es) es.close();
+  lastMsgTs = Date.now();
   es = new EventSource("/api/sso/stream");
 
   es.onopen = () => {
+    lastMsgTs = Date.now();
     document.getElementById("liveDot").className = "dot";
     if (wasError) {
       wasError = false;
@@ -205,8 +237,11 @@ function connectStream() {
   };
 
   es.onmessage = e => {
+    lastMsgTs = Date.now();
     const d = JSON.parse(e.data);
-    if (d.type === "connected") return;
+    if (d.type === "connected") { setMonState(d.running); return; }
+    if (d.type === "monitor_paused")  { setMonState(false); return; }
+    if (d.type === "monitor_resumed") { setMonState(true);  return; }
     applyChanges(d.cells, d.updated);
   };
 
@@ -214,6 +249,17 @@ function connectStream() {
     document.getElementById("liveDot").className = "dot error";
     wasError = true;
   };
+
+  // 무신호 12초↑면 연결 죽은 것 → 자동 재연결
+  if (!sseWatchdogId) {
+    sseWatchdogId = setInterval(() => {
+      if (Date.now() - lastMsgTs > 12000) {
+        document.getElementById("liveDot").className = "dot error";
+        wasError = true;
+        connectStream();
+      }
+    }, 4000);
+  }
 }
 
 function applyChanges(cells, updated) {

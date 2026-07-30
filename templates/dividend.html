@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8"/>
+<title>Dividend</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body { font-family: 'Segoe UI', sans-serif; font-size: 11.9px; background: #fff;
+         display: flex; flex-direction: column; overflow: hidden; }
+
+  /* ── 상단 탭바 (다른 화면과 동일) ── */
+  .db-tabs { display: flex; gap: 2px; background: #15315c; padding: 0 10px; flex-shrink: 0; }
+  .db-tabs .tab { padding: 7px 22px; color: #a8c4e8; font-family: 'Oswald','Segoe UI',sans-serif; font-size: 13px;
+                  letter-spacing: 1px; text-transform: uppercase; cursor: pointer; border-bottom: 3px solid transparent; text-decoration: none; }
+  .db-tabs .tab:hover { color: #fff; }
+  .db-tabs .tab.active { color: #fff; border-bottom-color: #f0c040; background: rgba(255,255,255,0.06); }
+
+  .info-bar { display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+              padding: 5px 10px; background: #eef2f6; border-bottom: 1px solid #d0d8e0; flex-shrink: 0; }
+  .info-bar .item { font-size: 11px; }
+  .info-bar .item span { font-weight: bold; }
+  .info-bar select, .info-bar input {
+    font-size: 11px; padding: 2px 6px; border: 1px solid #999; border-radius: 3px; background: #fff; }
+  .info-bar input { width: 150px; }
+  .info-bar button { font-size: 11px; padding: 2px 10px; cursor: pointer;
+                     border: 1px solid #999; border-radius: 3px; background: #fff; color: #333; }
+  .info-bar button.active { background: #202123; color: #fff; border-color: #202123; }
+
+  .table-wrap { overflow: auto; flex: 1; min-height: 0; padding: 0 3px 10px; }
+  table { border-collapse: collapse; white-space: nowrap; outline: 1px solid #000; outline-offset: -1px; margin-top: 2px; }
+  thead th { background: #DEE7ED; color: #000; font-weight: bold; padding: 4px 6px;
+             position: sticky; top: 0; z-index: 5; font-size: 11.9px; text-align: center;
+             border: 1px solid #b6c2cc; border-bottom: 1px solid #000; }
+  td { padding: 2px 6px; border: 1px solid #e0e0e0; font-size: 11.9px; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  td.ctr { text-align: center; }
+  tr:hover td { background: #fffde7 !important; }
+  tr.mm  td { background: #fffbe0; }      /* MM 의무대상  — 연노랑 */
+  tr.arb td { background: #eaf7ea; }      /* ARB 차익거래 — 연초록 */
+  .tag { display: inline-block; padding: 0 5px; border-radius: 2px; font-weight: bold; font-size: 10px; }
+  .tag.mm  { background: #FFFF00; color: #7a5c00; }
+  .tag.arb { background: #C6EFCE; color: #1c6b2e; }
+  a.rpt { color: #15315c; text-decoration: none; }
+  a.rpt:hover { text-decoration: underline; }
+  #status { padding: 40px; text-align: center; color: #888; font-size: 14px; }
+</style>
+</head>
+<body>
+
+<div class="db-tabs">
+  <a class="tab" href="dashboard_main.html">Dashboard</a>
+  <a class="tab" href="ssf_mm.html">SSF MM</a>
+  <a class="tab" href="sso_mm.html">SSO MM</a>
+  <a class="tab active" href="dividend.html">Dividend</a>
+</div>
+
+<div class="info-bar" id="infoBar">
+  <div class="item">연도
+    <select id="fYear" onchange="load()"><option value="">전체</option></select>
+  </div>
+  <button id="btnMM"  onclick="toggleGubun('MM')">MM 의무</button>
+  <button id="btnARB" onclick="toggleGubun('ARB')">ARB 차익</button>
+  <div class="item">검색
+    <input id="fQ" placeholder="회사명 · 종목코드" onkeydown="if(event.key==='Enter')load()">
+  </div>
+  <button onclick="load()">조회</button>
+  <div class="item">건수: <span id="hCount">-</span></div>
+  <div class="item" style="color:#666">원본: market_making.dividend</div>
+</div>
+
+<div id="status">데이터 로딩 중...</div>
+<div class="table-wrap" id="tableWrap" style="display:none">
+  <table id="divTable">
+    <thead id="thead"></thead>
+    <tbody id="tbody"></tbody>
+  </table>
+</div>
+
+<script>
+// 표시 컬럼 정의: [DB컬럼, 화면헤더, 정렬클래스]
+const COLS = [
+  ["공시일시",        "공시일시",   "ctr"],
+  ["회사명",          "회사명",     ""],
+  ["종목코드",        "종목코드",   "ctr"],
+  ["시장",            "시장",       "ctr"],
+  ["구분",            "구분",       "ctr"],
+  ["배당구분",        "배당구분",   "ctr"],
+  ["배당종류",        "배당종류",   "ctr"],
+  ["주당배당금_보통", "주당배당금", "num"],
+  ["주식배당_보통주", "주식배당",   "num"],
+  ["시가배당율_보통", "시가배당률", "num"],
+  ["배당금총액",      "배당금총액", "num"],
+  ["배당기준일",      "배당기준일", "ctr"],
+  ["이사회결의일",    "결의일",     "ctr"],
+  ["원문URL",         "원문",       "ctr"],
+];
+
+let gubun = "";   // "" | "MM" | "ARB"
+
+function toggleGubun(g) {
+  gubun = (gubun === g) ? "" : g;
+  document.getElementById("btnMM").classList.toggle("active",  gubun === "MM");
+  document.getElementById("btnARB").classList.toggle("active", gubun === "ARB");
+  load();
+}
+
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"]/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;" }[c]));
+}
+
+function render(d) {
+  // 헤더
+  document.getElementById("thead").innerHTML =
+    "<tr>" + COLS.map(c => `<th>${c[1]}</th>`).join("") + "</tr>";
+
+  // 본문
+  const html = d.rows.map(r => {
+    const g = (r["구분"] || "").toUpperCase();
+    const cls = g === "MM" ? "mm" : (g === "ARB" ? "arb" : "");
+    const tds = COLS.map(([key, , align]) => {
+      let v = r[key] ?? "";
+      if (key === "원문URL")
+        v = v ? `<a class="rpt" href="${esc(v)}" target="_blank">보기</a>` : "";
+      else if (key === "구분")
+        v = g ? `<span class="tag ${g.toLowerCase()}">${g}</span>` : "";
+      else
+        v = esc(v);
+      return `<td class="${align}">${v}</td>`;
+    }).join("");
+    return `<tr class="${cls}">${tds}</tr>`;
+  }).join("");
+
+  document.getElementById("tbody").innerHTML = html;
+  document.getElementById("hCount").textContent = d.count.toLocaleString();
+  document.getElementById("status").style.display = "none";
+  document.getElementById("tableWrap").style.display = "";
+}
+
+function fillYears(years) {
+  const sel = document.getElementById("fYear");
+  if (sel.options.length > 1) return;              // 최초 1회만
+  years.forEach(y => sel.insertAdjacentHTML("beforeend", `<option value="${y}">${y}</option>`));
+}
+
+async function load() {
+  const p = new URLSearchParams();
+  const y = document.getElementById("fYear").value;
+  const q = document.getElementById("fQ").value.trim();
+  if (y) p.set("year", y);
+  if (gubun) p.set("gubun", gubun);
+  if (q) p.set("q", q);
+  try {
+    const res = await fetch("/api/dividend?" + p.toString());
+    const d = await res.json();
+    if (d.error) {
+      document.getElementById("status").textContent = "오류: " + d.error;
+      document.getElementById("status").style.display = "";
+      document.getElementById("tableWrap").style.display = "none";
+      return;
+    }
+    fillYears(d.years || []);
+    render(d);
+  } catch (e) {
+    document.getElementById("status").textContent = "조회 실패: " + e;
+    document.getElementById("status").style.display = "";
+  }
+}
+
+load();
+</script>
+</body>
+</html>
