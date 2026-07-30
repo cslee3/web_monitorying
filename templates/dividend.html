@@ -32,7 +32,8 @@
   thead th { background: #DEE7ED; color: #000; font-weight: bold; padding: 4px 6px;
              position: sticky; top: 0; z-index: 5; font-size: 11.9px; text-align: center;
              border: 1px solid #b6c2cc; border-bottom: 1px solid #000; }
-  td { padding: 2px 6px; border: 1px solid #e0e0e0; font-size: 11.9px; }
+  td { padding: 2px 6px; border: 1px solid #e0e0e0; font-size: 11.9px;
+       max-width: 260px; overflow: hidden; text-overflow: ellipsis; }  /* 이상값이 열을 늘리지 않게 */
   td.num { text-align: right; font-variant-numeric: tabular-nums; }
   td.ctr { text-align: center; }
   tr:hover td { background: #fffde7 !important; }

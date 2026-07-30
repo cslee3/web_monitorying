@@ -262,9 +262,19 @@ def _detail_field_map(doc_html):
     return fields
 
 
+_MAX_LABEL_LEN = 40   # 정상 라벨은 '시가배당율(%)::보통주식'(16자) 수준. 그보다 길면 본문 비고문.
+
+
 def _find(fields, *needles):
-    """라벨에 needle(부분일치)이 모두 들어간 첫 값을 반환."""
+    """라벨에 needle(부분일치)이 모두 들어간 첫 값을 반환.
+
+    비고/주석 블록이 통째로 키가 되는 경우가 있어(예: '…연간 시가배당률 : 우선주 3%…보통주 0원…'),
+    정상 필드가 '-' 라 건너뛴 뒤 그 긴 주석이 부분일치로 걸려 엉뚱한 값을 돌려주는 일이 있었다.
+    → 라벨 길이가 _MAX_LABEL_LEN 을 넘으면 필드로 보지 않는다.
+    """
     for k, v in fields.items():
+        if len(k) > _MAX_LABEL_LEN:
+            continue
         if all(n in k for n in needles):
             if v and v not in ("-", "－"):
                 return v
