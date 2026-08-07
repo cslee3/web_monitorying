@@ -6,6 +6,7 @@ reader_ssf.py / reader_sso.py 등에서 import하여 사용.
 
 import os
 import datetime
+import threading
 
 try:
     BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -13,6 +14,15 @@ except NameError:
     BASE_DIR = os.getcwd()
 
 BOOK_NAME = "GlobalMM_Realtime_Monitoring_V2.xlsb"
+
+# ── Excel COM 직렬화 락 ──────────────────────────────────────────────────────
+# 같은 워크북을 reader_ssf(0.05초 주기 읽기) · reader_sso(읽기) · dividend_excel(쓰기)
+# 세 스레드가 동시에 건드린다. 락 없이 쓰기가 끼어들면
+#   · 읽는 쪽은 절반만 갱신된 시트를 읽고
+#   · 쓰는 쪽은 호출이 잘게 쪼개져 그만큼 오래 Excel 을 붙잡는다.
+# 각자 COM 호출 묶음 앞뒤로 이 락을 잡아 한 번에 하나씩만 들어가게 한다.
+# 읽기는 매 주기 0.05초씩 쉬므로 쓰기가 굶지 않는다.
+EXCEL_LOCK = threading.RLock()
 
 
 # ── 주식 호가 틱 단위 (KRX 기준, STOCK 타입) ──────────────────────────────

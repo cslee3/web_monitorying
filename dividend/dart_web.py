@@ -166,7 +166,8 @@ def resolve_stock_code(session, corp_code):
 
 
 def fetch_dividend_disclosures(from_date, to_date, keyword="배당", market="전체",
-                               reports=None, max_pages=1000, verbose=True):
+                               reports=None, max_pages=1000, verbose=True,
+                               resolve_codes=True):
     """
     DART 공시통합검색에서 배당결정 보고서명들을 기간으로 수집해 DataFrame 반환.
     (keyword/market 인자는 KIND 호환용 — DART는 reports 목록으로 대상 지정)
@@ -197,9 +198,10 @@ def fetch_dividend_disclosures(from_date, to_date, keyword="배당", market="전
                 break
             time.sleep(LIST_PAGE_SLEEP)
 
-    # 종목코드 보충 (회사별 캐시)
+    # 종목코드 보충 (회사별 캐시). resolve_codes=False 면 건너뜀 —
+    # 접수번호/원문URL 매핑만 필요할 때(대량 조회) 회사당 1회 POST 비용을 아낀다.
     for pr in rows:
-        pr["종목코드"] = resolve_stock_code(sess, pr["corp_code"])
+        pr["종목코드"] = resolve_stock_code(sess, pr["corp_code"]) if resolve_codes else ""
 
     cols = ["공시일시", "회사명", "종목코드", "시장", "공시제목", "공시주체",
             "acptno", "원문URL", "corp_code"]
@@ -324,7 +326,9 @@ def parse_dividend_detail(session, rcept_no):
         "배당금총액": _find(f, "배당금총액") or _find(f, "총액"),
         "배당기준일": _find(f, "배당기준일") or _find(f, "기준일"),
         "이사회결의일": _find(f, "이사회결의일") or _find(f, "결의일"),
-        "원문URL": f"{VIEWER_URL}?rcpNo={doc['rcpNo']}&dcmNo={doc['dcmNo']}",
+        # 원문 링크는 표준 공시뷰(main.do). report/viewer.do 는 브라우저에서 직접 열면
+        # 빈 응답(0B)이 와서 화면의 '보기'가 안 뜬다.
+        "원문URL": f"{MAIN_URL}?rcpNo={doc['rcpNo']}",
         "공시제목": 공시제목,
         "_parsed": True,
     }

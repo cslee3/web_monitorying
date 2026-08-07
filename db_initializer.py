@@ -321,10 +321,10 @@ def init_ssf_history(cur):
 DIVIDEND_CSV       = os.path.join(BASE_DIR, "dividend", "dividend_export.csv")
 DIVIDEND_FROM_YEAR = 2026
 DIVIDEND_COLS = [
-    "acptno", "공시일시", "회사명", "종목코드", "시장", "배당종류", "주당배당금_보통",
-    "배당기준일", "배당구분", "공시제목", "공시주체", "주당배당금_종류", "주식배당_보통주",
-    "시가배당율_보통", "배당금총액", "이사회결의일", "원문URL", "collected_at",
-    "구분", "자회사공시",
+    "acptno", "disclosed_at", "corp_name", "stock_code", "market", "dividend_type", "dps_common",
+    "record_date", "dividend_class", "title", "filer", "dps_preferred", "stock_div_ratio",
+    "dividend_yield", "total_amount", "board_date", "source_url", "collected_at",
+    "category", "is_subsidiary",
 ]
 
 
@@ -333,29 +333,29 @@ def init_dividend(cur, conn):
     CREATE TABLE IF NOT EXISTS dividend (
         id                INT AUTO_INCREMENT PRIMARY KEY,
         acptno            VARCHAR(30)  NOT NULL,
-        `공시일시`         VARCHAR(30),
-        `회사명`           VARCHAR(150),
-        `종목코드`         VARCHAR(10),
-        `시장`             VARCHAR(20),
-        `배당종류`         VARCHAR(50),
-        `주당배당금_보통`   VARCHAR(50),
-        `배당기준일`       VARCHAR(30),
-        `배당구분`         VARCHAR(50),
-        `공시제목`         VARCHAR(500),
-        `공시주체`         VARCHAR(150),
-        `주당배당금_종류`   VARCHAR(255),
-        `주식배당_보통주`   VARCHAR(50),
-        `시가배당율_보통`   VARCHAR(50),
-        `배당금총액`       VARCHAR(50),
-        `이사회결의일`     VARCHAR(30),
-        `원문URL`         VARCHAR(1000),
+        disclosed_at         VARCHAR(30),
+        corp_name           VARCHAR(150),
+        stock_code         VARCHAR(10),
+        market             VARCHAR(20),
+        dividend_type         VARCHAR(50),
+        dps_common   VARCHAR(50),
+        record_date       VARCHAR(30),
+        dividend_class         VARCHAR(50),
+        title         VARCHAR(500),
+        filer         VARCHAR(150),
+        dps_preferred   VARCHAR(255),
+        stock_div_ratio   VARCHAR(50),
+        dividend_yield   VARCHAR(50),
+        total_amount       VARCHAR(50),
+        board_date     VARCHAR(30),
+        source_url         VARCHAR(1000),
         collected_at      VARCHAR(30),
-        `구분`             VARCHAR(10),
-        `자회사공시`       VARCHAR(5),
+        category             VARCHAR(10),
+        is_subsidiary       VARCHAR(5),
         UNIQUE KEY uk_acptno (acptno),
-        INDEX idx_code  (`종목코드`),
-        INDEX idx_date  (`공시일시`),
-        INDEX idx_gubun (`구분`)
+        INDEX idx_code  (stock_code),
+        INDEX idx_date  (disclosed_at),
+        INDEX idx_gubun (category)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     """)
 
@@ -365,13 +365,13 @@ def init_dividend(cur, conn):
 
     # flat CSV 읽어 공시일시 연도가 DIVIDEND_FROM_YEAR 이상인 행만 취합
     df = pd.read_csv(DIVIDEND_CSV, dtype=str, encoding="utf-8-sig")
-    df = df[df["공시일시"].astype(str).str[:4] >= str(DIVIDEND_FROM_YEAR)]
+    df = df[df["disclosed_at"].astype(str).str[:4] >= str(DIVIDEND_FROM_YEAR)]
     if df.empty:
         print(f"dividend 테이블 준비 완료 (적재 대상 없음: {DIVIDEND_FROM_YEAR}년~)")
         return
     df = df.reindex(columns=DIVIDEND_COLS)
     # 공시일시 오름차순(오래된 것 먼저)으로 적재 → 오는 순서대로 id 1,2,3…(신규는 뒤에 붙음)
-    df = df.sort_values(["공시일시", "acptno"], ascending=True,
+    df = df.sort_values(["disclosed_at", "acptno"], ascending=True,
                         kind="stable").reset_index(drop=True)
 
     rows = [tuple(None if pd.isna(r[c]) else str(r[c]) for c in DIVIDEND_COLS)

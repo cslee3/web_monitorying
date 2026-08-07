@@ -15,12 +15,18 @@ requires: _kind_dividend.py, ../dividend/mm_obligation_stocks.py(공용 종목�
 
 import os
 import re
+import sys
 import time
 import datetime as dt
 
 import pandas as pd
 
 import _kind_dividend as kd
+
+# 공통 저장형태(컬럼·정규화·MM/ARB) — DART 스택과 동일한 형태로 저장하기 위해 공유
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                os.pardir, 'dividend'))
+import dividend_record as _dr
 
 BASE_DIR  = os.path.dirname(os.path.abspath(__file__))
 CSV_PATH  = os.path.join(BASE_DIR, "dividend_export.csv")    # 평면(DB 적재용)
@@ -37,20 +43,69 @@ DECISION_KEYWORDS = ("배당 결정", "배당결정", "금전배당", "주식배
 #  · 자회사의 주요경영사항 — 지주사가 자회사 배당을 대신 공시한 건(지주사 본인 배당 아님)
 #  · 아래 3종 — '주식배당' 문구만 걸린 비(非)배당결정 공시(배당값이 없어 빈칸으로 저장됨)
 #      추가상장(주식배당) / 주식선물·옵션 투자유의안내 / 주식선물·옵션 시장조치안내
-EXCLUDE_KEYWORDS = ("부동산투자회사", "자회사의 주요경영사항",
-                    "추가상장", "투자유의안내", "시장조치안내")
+EXCLUDE_KEYWORDS = _dr.EXCLUDE_KEYWORDS
 
 # 원천 컬럼(18) — 이 뒤에 파생컬럼 구분/자회사공시가 붙어 총 20열로 CSV 출력
-COLUMNS = [
-    "acptno", "공시일시", "회사명", "종목코드", "시장",
-    "배당종류", "주당배당금_보통", "배당기준일", "배당구분",
-    "공시제목", "공시주체",
-    "주당배당금_종류", "주식배당_보통주", "시가배당율_보통", "배당금총액",
-    "이사회결의일", "원문URL", "collected_at",
-]
-DERIVED = ["구분", "자회사공시"]
+COLUMNS = _dr.COLUMNS
+DERIVED = _dr.DERIVED
 
-_SUBSIDIARY_MARK = "자회사의 주요경영사항"
+_SUBSIDIARY_MARK = _dr.SUBSIDIARY_MARK
+
+
+# ── DART 기준 접수번호·원문링크 매핑 ─────────────────────────────────────────
+# 세부내용(배당금·기준일 등)은 KIND 파싱을 그대로 쓰고, **acptno·원문URL만 DART 기준**으로
+# 통일한다. 두 시스템이 접수번호가 달라 같은 공시가 중복 저장되던 문제를 없애기 위함.
+# DART 목록은 기간 단위로 **한 번만** 조회하므로 비용이 작다(종목코드 조회는 생략).
+USE_DART_REF = True
+
+
+def _norm_name(s):
+    """회사명 매칭용 정규화 — 공백·(주)·주식회사 제거."""
+    return re.sub(r"\s+|\(주\)|주식회사", "", str(s or ""))
+
+
+def _dart_ref_index(from_date, to_date, verbose=True):
+    """DART 목록 1회 조회 → {(회사명정규화, 날짜): [(acptno, 원문URL), ...]}.
+    실패하면 빈 dict (그 경우 KIND 자체 접수번호를 그대로 쓴다)."""
+    if not USE_DART_REF:
+        return {}
+    try:
+        import dart_web as _dart
+        df = _dart.fetch_dividend_disclosures(from_date, to_date, verbose=False,
+                                              resolve_codes=False)
+    except Exception as e:                      # noqa: BLE001
+        if verbose:
+            print(f"[collect] DART 참조 조회 실패({e}) — KIND 접수번호 사용")
+        return {}
+    idx = {}
+    for r in df.itertuples():
+        idx.setdefault((_norm_name(r.회사명), str(r.공시일시)[:10]), []).append(
+            (str(r.acptno), str(r.원문URL)))
+    if verbose:
+        print(f"[collect] DART 참조 {len(df)}건 확보(접수번호·원문링크 통일용)")
+    return idx
+
+
+def _apply_dart_ref(listing, idx):
+    """KIND 목록의 acptno·원문URL 을 DART 기준으로 교체(매칭된 건만).
+    같은 회사·같은 날짜에 여러 건이면 순서대로 하나씩 소진한다."""
+    if listing.empty or not idx:
+        return listing
+    listing = listing.copy()
+    # 본문 조회는 KIND 접수번호로만 된다. acptno 를 DART 것으로 덮어쓰기 전에 보존.
+    listing["kind_acptno"] = listing["acptno"].astype(str)
+    pool = {k: list(v) for k, v in idx.items()}
+    acpts, urls, hit = [], [], 0
+    for r in listing.itertuples():
+        key = (_norm_name(r.회사명), str(r.공시일시)[:10])
+        if pool.get(key):
+            a, u = pool[key].pop(0)
+            acpts.append(a); urls.append(u); hit += 1
+        else:
+            acpts.append(str(r.acptno)); urls.append(str(r.원문URL))
+    listing["acptno"], listing["원문URL"] = acpts, urls
+    listing.attrs["dart_ref_hit"] = hit
+    return listing
 
 
 def _minus_business_days(d, n):
@@ -73,7 +128,7 @@ def load_data(path=CSV_PATH):
     except Exception:                       # noqa: BLE001 (열려있음 등)
         return pd.DataFrame(columns=COLUMNS), None
     df = df.reindex(columns=COLUMNS)        # 파생컬럼 제외, 순서 정렬
-    ser = df["공시일시"].astype(str)
+    ser = df["disclosed_at"].astype(str)
     ser = ser[ser.str.strip() != ""]
     wm = ser.max() if len(ser) else None
     return df, wm
@@ -115,6 +170,14 @@ def collect(as_of=None, from_date=None, verbose=True):
         if verbose and n0 != len(listing):
             print(f"[collect] 제외(부동산투자회사·자회사공시) {n0 - len(listing)}건")
 
+    # 접수번호·원문링크를 DART 기준으로 교체 — **중복판정 전에** 적용해야
+    # 이미 DART 워처가 넣어둔 건과 접수번호가 맞아 중복 저장되지 않는다.
+    if not listing.empty:
+        listing = _apply_dart_ref(listing, _dart_ref_index(from_date, to_date, verbose))
+        if verbose:
+            print(f"[collect] DART 접수번호 매칭 {listing.attrs.get('dart_ref_hit', 0)}"
+                  f"/{len(listing)}건")
+
     have = set(existing["acptno"].astype(str)) if len(existing) else set()
     todo = [r for _, r in listing.iterrows() if str(r["acptno"]) not in have]
     if verbose:
@@ -124,30 +187,22 @@ def collect(as_of=None, from_date=None, verbose=True):
     new_rows = []
     for i, r in enumerate(todo, 1):
         try:
-            d = kd.parse_dividend_detail(session, r["acptno"])
+            # acptno 는 DART 로 교체됐을 수 있으므로 KIND 원본 번호로 조회
+            d = kd.parse_dividend_detail(session, r.get("kind_acptno") or r["acptno"])
         except Exception as e:              # noqa: BLE001
             if verbose:
                 print(f"   ! {r['회사명']} 본문 파싱 실패: {e}")
             d = {}
-        new_rows.append({
-            "acptno": r["acptno"], "공시일시": r["공시일시"], "회사명": r["회사명"],
-            "종목코드": kd.kind_code_to_ticker(r["KIND코드"]),
-            "시장": r["시장"], "공시제목": d.get("공시제목") or r["공시제목"],
-            "공시주체": r["공시주체"],
-            "배당구분": d.get("배당구분"), "배당종류": d.get("배당종류"),
-            "주당배당금_보통": d.get("주당배당금_보통"), "주당배당금_종류": d.get("주당배당금_종류"),
-            "주식배당_보통주": d.get("주식배당_보통주"), "시가배당율_보통": d.get("시가배당율_보통"),
-            "배당금총액": d.get("배당금총액"), "배당기준일": d.get("배당기준일"),
-            "이사회결의일": d.get("이사회결의일"),
-            "원문URL": d.get("원문URL") or r["원문URL"], "collected_at": now,
-        })
+        # 공통 저장형태로 생성 (DART 스택과 동일 — dividend_record.build_record)
+        new_rows.append(_dr.build_record(r, d, now,
+                                         ticker=kd.kind_code_to_ticker(r["KIND코드"])))
         if verbose and (i % 10 == 0 or i == len(todo)):
             print(f"   .. {i}/{len(todo)}")
         time.sleep(0.25)
 
     merged = pd.concat([existing, pd.DataFrame(new_rows, columns=COLUMNS)], ignore_index=True)
     merged = merged.drop_duplicates(subset="acptno", keep="last")
-    merged = merged.sort_values("공시일시").reset_index(drop=True)
+    merged = merged.sort_values("disclosed_at").reset_index(drop=True)
     export_csv(merged)      # 평면 CSV (DB 적재용)
     export_excel(merged)    # 연도탭 엑셀 (조회용)
     if verbose:
@@ -157,9 +212,13 @@ def collect(as_of=None, from_date=None, verbose=True):
 
 # %% ── 파생컬럼(MM/ARB/자회사) + CSV 내보내기 ───────────────────────────────
 def _ticker_A(code):
-    """종목코드 출력형식: 'A'+6자리(선행 0 유지). 'A005930' 형태. 빈값은 그대로."""
-    d = re.sub(r"\D", "", str(code))
-    return f"A{d.zfill(6)}" if d else ""
+    """종목코드 출력형식: 'A'+6자리(선행 0 유지). 'A005930' 형태. 빈값은 그대로.
+    종목코드에 영문이 섞인 종목도 있다(예: 매드업 A0039P0) → 숫자만 남기면 안 된다."""
+    s = str(code or "").strip().upper()
+    if s.startswith("A"):
+        s = s[1:]
+    s = re.sub(r"[^0-9A-Z]", "", s)          # 공백·기호만 제거(영문은 보존)
+    return f"A{s.zfill(6)[:6]}" if s else ""
 
 
 def _codes_for_year(year):
@@ -178,27 +237,29 @@ def _codes_for_year(year):
 
 def add_category(df):
     """파생컬럼 '구분'(연도별 MM/ARB)·'자회사공시'(Y) 추가. 자회사공시는 MM/ARB 예외(공란)."""
-    if "종목코드" not in df.columns:
+    if "stock_code" not in df.columns:
         return df
     df = df.copy()
-    years  = df["공시일시"].astype(str).str[:4].tolist() if "공시일시" in df.columns else [""] * len(df)
-    is_sub = [_SUBSIDIARY_MARK in str(t) for t in df["공시제목"]] if "공시제목" in df.columns else [False] * len(df)
+    years  = df["disclosed_at"].astype(str).str[:4].tolist() if "disclosed_at" in df.columns else [""] * len(df)
+    is_sub = [_SUBSIDIARY_MARK in str(t) for t in df["title"]] if "title" in df.columns else [False] * len(df)
     cache = {}
     def _sets(y):
         if y not in cache:
             cache[y] = _codes_for_year(y)
         return cache[y]
     cats = []
-    for y, c, sub in zip(years, df["종목코드"].astype(str), is_sub):
+    for y, c, sub in zip(years, df["stock_code"].astype(str), is_sub):
         if sub:
             cats.append("")
             continue
-        code_d = re.sub(r"\D", "", c)       # 'A005930' → '005930' (매칭은 숫자로)
+        code_d = c.strip().upper()          # 'A005930' → '005930' (선두 A만 제거, 영문코드 보존)
+        if code_d.startswith("A"):
+            code_d = code_d[1:]
         mm, arb = _sets(y)
         cats.append("ARB" if code_d in arb else ("MM" if code_d in mm else ""))
-    df["구분"] = cats
-    df["자회사공시"] = ["Y" if s else "" for s in is_sub]
-    df["종목코드"] = df["종목코드"].map(_ticker_A)   # 출력형식 A+6자리(선행 0 유지)
+    df["category"] = cats
+    df["is_subsidiary"] = ["Y" if s else "" for s in is_sub]
+    df["stock_code"] = df["stock_code"].map(_ticker_A)   # 출력형식 A+6자리(선행 0 유지)
     return df
 
 
@@ -241,8 +302,8 @@ def _write_year_sheet(xw, df, sheet_name, yellow, green):
         ws.column_dimensions[letter].width = min(max(width + 2, 10), 45)
     ncols = df.shape[1]
     mm_hi = arb_hi = 0
-    if "구분" in df.columns:
-        for i, g in enumerate(df["구분"].astype(str)):
+    if "category" in df.columns:
+        for i, g in enumerate(df["category"].astype(str)):
             if g == "ARB":
                 fill = green
             elif g == "MM":
@@ -264,8 +325,8 @@ def export_excel(df, out_path=XLSX_PATH):
     df = add_category(df)
     yellow = PatternFill(start_color="FFFF00", end_color="FFFF00", fill_type="solid")
     green  = PatternFill(start_color="C6EFCE", end_color="C6EFCE", fill_type="solid")
-    if "공시일시" in df.columns:
-        df = df.assign(_yr=df["공시일시"].astype(str).str[:4].values)
+    if "disclosed_at" in df.columns:
+        df = df.assign(_yr=df["disclosed_at"].astype(str).str[:4].values)
     else:
         df = df.assign(_yr="전체")
     years = sorted({y for y in df["_yr"] if str(y).isdigit()}, reverse=True)

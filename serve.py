@@ -18,6 +18,7 @@ import os, sys, threading, msvcrt
 from queue import Empty
 import reader_ssf
 import reader_sso
+import dividend_excel   # Dividend_Auto 시트 자동 기록
 import logger
 
 app = Flask(__name__)
@@ -189,7 +190,9 @@ def api_sso_stream():
 
 @app.route("/api/dividend")
 def api_dividend():
-    """배당공시 목록 JSON. 쿼리: year(연도) · gubun(MM/ARB) · q(회사명·종목코드 검색) · limit."""
+    """배당공시 목록 JSON.
+    쿼리: year(연도) · gubun(MM/ARB) · q(회사명·종목코드 검색) · limit(쪽당 건수) · offset(건너뛸 건수).
+    반환: rows(현재 쪽) · count(현재 쪽 건수) · total(필터 전체 건수) · years."""
     year  = (request.args.get("year")  or "").strip()
     gubun = (request.args.get("gubun") or "").strip().upper()
     q     = (request.args.get("q")     or "").strip()
@@ -197,35 +200,56 @@ def api_dividend():
         limit = min(int(request.args.get("limit", 3000)), 20000)
     except ValueError:
         limit = 3000
+    try:
+        offset = max(int(request.args.get("offset", 0)), 0)
+    except ValueError:
+        offset = 0
 
-    cols = ["공시일시", "회사명", "종목코드", "시장", "배당구분", "배당종류",
-            "주당배당금_보통", "주식배당_보통주", "시가배당율_보통", "배당금총액",
-            "배당기준일", "이사회결의일", "구분", "원문URL", "acptno"]
+    cols = ["disclosed_at", "corp_name", "stock_code", "market", "dividend_class", "dividend_type",
+            "dps_common", "stock_div_ratio", "dividend_yield", "total_amount",
+            "record_date", "board_date", "category", "source_url", "acptno"]
     where, args = [], []
     if year:
-        where.append("LEFT(`공시일시`, 4) = %s"); args.append(year)
+        where.append("LEFT(disclosed_at, 4) = %s"); args.append(year)
     if gubun in ("MM", "ARB"):
-        where.append("`구분` = %s"); args.append(gubun)
+        where.append("category = %s"); args.append(gubun)
     if q:
-        where.append("(`회사명` LIKE %s OR `종목코드` LIKE %s)"); args += [f"%{q}%", f"%{q}%"]
-    sql = (f"SELECT {','.join('`'+c+'`' for c in cols)} FROM dividend"
-           + (" WHERE " + " AND ".join(where) if where else "")
-           + " ORDER BY `공시일시` DESC, acptno DESC LIMIT %s")
-    args.append(limit)
+        where.append("(corp_name LIKE %s OR stock_code LIKE %s)"); args += [f"%{q}%", f"%{q}%"]
+    where_sql = (" WHERE " + " AND ".join(where)) if where else ""
+    sql = (f"SELECT {','.join('`'+c+'`' for c in cols)} FROM dividend" + where_sql
+           + " ORDER BY disclosed_at DESC, acptno DESC LIMIT %s OFFSET %s")
 
     try:
         import mysql.connector as _mc
         conn = _mc.connect(host="127.0.0.1", port=3306, user="root", password="",
                            database="market_making", charset="utf8mb4")
         cur = conn.cursor()
-        cur.execute(sql, args)
+        cur.execute(f"SELECT COUNT(*) FROM dividend{where_sql}", args)   # 필터 전체 건수(쪽 계산용)
+        total = cur.fetchone()[0]
+        cur.execute(sql, args + [limit, offset])
         rows = [dict(zip(cols, r)) for r in cur.fetchall()]
-        cur.execute("SELECT DISTINCT LEFT(`공시일시`,4) y FROM dividend ORDER BY y DESC")
+        cur.execute("SELECT DISTINCT LEFT(disclosed_at,4) y FROM dividend ORDER BY y DESC")
         years = [r[0] for r in cur.fetchall() if r[0]]
         cur.close(); conn.close()
     except Exception as e:                                  # noqa: BLE001
         return jsonify({"error": f"DB 연결 실패: {e}"}), 503
-    return jsonify({"rows": rows, "cols": cols, "years": years, "count": len(rows)})
+    return jsonify({"rows": rows, "cols": cols, "years": years,
+                    "count": len(rows), "total": total,
+                    "limit": limit, "offset": offset})
+
+
+@app.route("/api/dividend.csv")
+def api_dividend_csv():
+    """배당 원천 CSV 다운로드 (dividend/dividend_export.csv).
+    이 CSV 가 원천데이터 — 받아서 고친 뒤 dividend/csv_to_db.py 로 DB에 반영한다."""
+    div_dir = os.path.join(BASE_DIR, "dividend")
+    fname   = "dividend_export.csv"
+    if not os.path.exists(os.path.join(div_dir, fname)):
+        return jsonify({"error": f"{fname} 없음"}), 404
+    import datetime
+    today = datetime.date.today().strftime("%Y%m%d")
+    return send_from_directory(div_dir, fname, as_attachment=True,
+                               download_name=f"dividend_export_{today}.csv")
 
 
 # ── 모니터 시작/중지 ──────────────────────────────────────────────────────────
@@ -349,7 +373,9 @@ _CMD1    = "    #  DB  :  b=저장모드  p=핑  a=수동저장  f=덤프   #"
 _CMD2    = "    #  LOG :  l=로그모드  x=로그저장                 #"
 #           9           12    2    8    2    6    2    6   1  → 48
 _CMD3    = "    #  ETC :  t=모니터모드  d=스냅샷  c=화면  q=종료 #"
-_CMD_ROW = 17  # CMD> 가 출력되는 행 번호 (1-based)
+#           9         10                                       → 48
+_CMD4    = "    #  XL  :  v=배당모드(Dividend_Auto 시트 자동기록)#"
+_CMD_ROW = 19  # CMD> 가 출력되는 행 번호 (1-based)
 
 _cmd_buf      = b""
 _kbd_disabled = False
@@ -393,8 +419,25 @@ def _collect():
         'db_conn': _db_connected(ssf),
         'ssf_cli': ssf_cli,
         'sso_cli': sso_cli,
+        'div_run': dividend_excel.monitor.is_running(),
+        'div_msg': dividend_excel.monitor.last_msg,
         'log_mode': _logger_mod.log_mode_name(),
     }
+
+
+def _pad(text, width):
+    """표시폭(한글=2칸) 기준으로 잘라내고 오른쪽 공백을 채운다.
+    한글이 섞인 상태 메시지가 상태판 폭을 밀어내지 않도록."""
+    import unicodedata
+    def w(ch):
+        return 2 if unicodedata.east_asian_width(ch) in "WF" else 1
+    out, used = [], 0
+    for ch in str(text or ""):
+        cw = w(ch)
+        if used + cw > width:
+            break
+        out.append(ch); used += cw
+    return "".join(out) + " " * (width - used)
 
 
 def _build_rows(st, t_str):
@@ -417,6 +460,7 @@ def _build_rows(st, t_str):
         'sso':   "    #  SSO Monitor   #" + _live(st['sso_run'])  + f"#  {xl_sso}  #",
         'db':    "    #  DB  Save      #" + _onoff(st['db_save']) + f"#  {db_info}  #",
         'cli':   f"    #  SSE Clients   #  SSF:{st['ssf_cli']:2d}  SSO:{st['sso_cli']:2d}               #",
+        'div':   "    #  Dividend XL   #" + _onoff(st['div_run']) + f"#  {_pad(st['div_msg'], 18)}  #",
         'log':   "    #  Log File      #" + _logmode(mode) + f"#  {log_info}  #",
     }
 
@@ -440,12 +484,14 @@ def _print_status():
         W(row['ssf']     + "\n")
         W(row['sso']     + "\n")
         W(row['db']      + "\n")
+        W(row['div']     + "\n")
         W(row['cli']     + "\n")
         W(row['log']     + "\n")
         W(_CMD_SEP       + "\n")
         W(_CMD1          + "\n")
         W(_CMD2          + "\n")
         W(_CMD3          + "\n")
+        W(_CMD4          + "\n")
         W(_CMD_SEP       + "\n")
         W("\n")
         W(f"    CMD> {_cmd_buf.decode('ascii', 'ignore')}\n")
@@ -459,15 +505,17 @@ def _print_status():
         W(row['ssf']     + "\n")   # line  6
         W(row['sso']     + "\n")   # line  7
         W(row['db']      + "\n")   # line  8
-        W(row['cli']     + "\n")   # line  9
-        W(row['log']     + "\n")   # line 10
-        W(_CMD_SEP       + "\n")   # line 11
-        W(_CMD1          + "\n")   # line 12
-        W(_CMD2          + "\n")   # line 13
-        W(_CMD3          + "\n")   # line 14
-        W(_CMD_SEP       + "\n")   # line 15
-        W("\n")                    # line 16
-        W(f"    CMD> {_cmd_buf.decode('ascii', 'ignore')}\n")   # line 17
+        W(row['div']     + "\n")   # line  9
+        W(row['cli']     + "\n")   # line 10
+        W(row['log']     + "\n")   # line 11
+        W(_CMD_SEP       + "\n")   # line 12
+        W(_CMD1          + "\n")   # line 13
+        W(_CMD2          + "\n")   # line 14
+        W(_CMD3          + "\n")   # line 15
+        W(_CMD4          + "\n")   # line 16
+        W(_CMD_SEP       + "\n")   # line 17
+        W("\n")                    # line 18
+        W(f"    CMD> {_cmd_buf.decode('ascii', 'ignore')}\n")   # line 19
     else:
         prev = _prev_status
         W(f"\033[4;1H{row['title']}")
@@ -477,10 +525,12 @@ def _print_status():
             W(f"\033[7;1H{row['sso']}")
         if st['db_save'] != prev['db_save'] or st['db_conn'] != prev['db_conn']:
             W(f"\033[8;1H{row['db']}")
+        if st['div_run'] != prev.get('div_run') or st['div_msg'] != prev.get('div_msg'):
+            W(f"\033[9;1H{row['div']}")
         if st['ssf_cli'] != prev['ssf_cli'] or st['sso_cli'] != prev['sso_cli']:
-            W(f"\033[9;1H{row['cli']}")
+            W(f"\033[10;1H{row['cli']}")
         if st['log_mode'] != prev.get('log_mode'):
-            W(f"\033[10;1H{row['log']}")
+            W(f"\033[11;1H{row['log']}")
 
     try:
         _COUT.write("".join(out))
@@ -628,8 +678,16 @@ def _ping_db():
     _log.info("DB 연결 확인 중...")
 
 
+def _toggle_dividend_excel():
+    """배당 업데이트 모드 ON/OFF (Dividend_Auto 시트 자동 기록)."""
+    on = dividend_excel.monitor.toggle()
+    _log.warning(f"배당 업데이트 모드 {'ON' if on else 'OFF'}"
+                 + (f" ({dividend_excel.WRITE_INTERVAL_SEC}초 주기)" if on else ""))
+
+
 def _dispatch(cmd):
     if   cmd == 't': _toggle_monitors()
+    elif cmd == 'v': _toggle_dividend_excel()
     elif cmd == 'b': _toggle_db_save()
     elif cmd == 'p': _ping_db()
     elif cmd == 'd': _manual_snapshot()
@@ -688,6 +746,7 @@ def start():
 
     threading.Thread(target=reader_ssf.monitor.run, daemon=True).start()
     threading.Thread(target=reader_sso.monitor.run, daemon=True).start()
+    threading.Thread(target=dividend_excel.monitor.run, daemon=True).start()  # Dividend_Auto 시트 기록
     threading.Thread(target=_status_loop, daemon=True).start()
     app.run(host="0.0.0.0", port=8080, debug=False, threaded=True, use_reloader=False)
 

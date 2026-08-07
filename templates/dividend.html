@@ -26,6 +26,19 @@
   .info-bar button { font-size: 11px; padding: 2px 10px; cursor: pointer;
                      border: 1px solid #999; border-radius: 3px; background: #fff; color: #333; }
   .info-bar button.active { background: #202123; color: #fff; border-color: #202123; }
+  .info-bar a.dl { color: #15315c; font-weight: bold; text-decoration: none;
+                   border: 1px solid #99a8bb; border-radius: 3px; padding: 2px 8px; background: #fff; }
+  .info-bar a.dl:hover { background: #e8eef8; }
+
+  /* ── 쪽 넘김(페이지) 바 ── */
+  .pager { display: flex; align-items: center; gap: 4px; flex-wrap: wrap;
+           padding: 6px 10px; background: #f7f9fc; border-top: 1px solid #e0e6ee; flex-shrink: 0; }
+  .pager button { min-width: 26px; font-size: 11px; padding: 2px 7px; cursor: pointer;
+                  border: 1px solid #b9c4d2; border-radius: 3px; background: #fff; color: #333; }
+  .pager button:hover:not(:disabled) { background: #e8eef8; }
+  .pager button.cur { background: #15315c; color: #fff; border-color: #15315c; font-weight: bold; }
+  .pager button:disabled { color: #bbb; cursor: default; }
+  .pager .rng { margin-left: auto; color: #666; }
 
   .table-wrap { overflow: auto; flex: 1; min-height: 0; padding: 0 3px 10px; }
   table { border-collapse: collapse; white-space: nowrap; outline: 1px solid #000; outline-offset: -1px; margin-top: 2px; }
@@ -38,6 +51,10 @@
   td.ctr { text-align: center; }
   tr:hover td { background: #fffde7 !important; }
   tr.mm td { background: #fffbe0; }       /* MM 의무대상 — 연노랑 */
+  tr.today td { border-top: 1px solid #1565c0; border-bottom: 1px solid #1565c0; }
+  tr.today td:first-child { border-left: 3px solid #1565c0; font-weight: bold; }
+  .tag-new { display: inline-block; margin-left: 4px; padding: 0 4px; border-radius: 2px;
+             background: #1565c0; color: #fff; font-weight: bold; font-size: 9px; }
   .tag { display: inline-block; padding: 0 5px; border-radius: 2px; font-weight: bold; font-size: 10px;
          background: #FFFF00; color: #7a5c00; }
   a.rpt { color: #15315c; text-decoration: none; }
@@ -56,15 +73,27 @@
 
 <div class="info-bar" id="infoBar">
   <div class="item">연도
-    <select id="fYear" onchange="load()"><option value="">전체</option></select>
+    <select id="fYear" onchange="page = 0; load()"><option value="">전체</option></select>
+  </div>
+  <div class="item">보기
+    <select id="fLimit" onchange="page = 0; load()">
+      <option value="50" selected>50개씩</option>
+      <option value="100">100개씩</option>
+      <option value="200">200개씩</option>
+      <option value="300">300개씩</option>
+      <option value="500">500개씩</option>
+      <option value="20000">전부 표시</option>
+    </select>
   </div>
   <button id="btnMM" onclick="toggleMM()">MM 의무대상만</button>
   <div class="item">검색
-    <input id="fQ" placeholder="회사명 · 종목코드" onkeydown="if(event.key==='Enter')load()">
+    <input id="fQ" placeholder="회사명 · 종목코드" onkeydown="if(event.key==='Enter'){page=0;load();}">
   </div>
-  <button onclick="load()">조회</button>
+  <button onclick="page = 0; load()">조회</button>
   <div class="item">건수: <span id="hCount">-</span></div>
+  <div class="item" id="todayBox" style="color:#1565c0">오늘 공시: <span id="hToday">-</span></div>
   <div class="item" style="color:#666">원본: market_making.dividend</div>
+  <a class="item dl" href="/api/dividend.csv" download>⤓ CSV 다운로드</a>
 </div>
 
 <div id="status">데이터 로딩 중...</div>
@@ -74,37 +103,72 @@
     <tbody id="tbody"></tbody>
   </table>
 </div>
+<div class="pager" id="pager" style="display:none"></div>
 
 <script>
-// 표시 컬럼 정의: [DB컬럼, 화면헤더, 정렬클래스]
+// 표시 컬럼 정의: [DB컬럼(영문), 화면헤더(한글), 정렬클래스]
+// 컬럼 매핑표는 dividend/README.md 참고
 const COLS = [
-  ["공시일시",        "공시일시",   "ctr"],
-  ["회사명",          "회사명",     ""],
-  ["종목코드",        "종목코드",   "ctr"],
-  ["시장",            "시장",       "ctr"],
-  ["구분",            "구분",       "ctr"],
-  ["배당구분",        "배당구분",   "ctr"],
-  ["배당종류",        "배당종류",   "ctr"],
-  ["주당배당금_보통", "주당배당금", "num"],
-  ["주식배당_보통주", "주식배당",   "num"],
-  ["시가배당율_보통", "시가배당률", "num"],
-  ["배당금총액",      "배당금총액", "num"],
-  ["배당기준일",      "배당기준일", "ctr"],
-  ["이사회결의일",    "결의일",     "ctr"],
-  ["원문URL",         "원문",       "ctr"],
+  ["disclosed_at",    "공시일시",   "ctr"],
+  ["corp_name",       "회사명",     ""],
+  ["stock_code",      "종목코드",   "ctr"],
+  ["market",          "시장",       "ctr"],
+  ["category",        "구분",       "ctr"],
+  ["dividend_class",  "배당구분",   "ctr"],
+  ["dividend_type",   "배당종류",   "ctr"],
+  ["dps_common",      "주당배당금", "num"],
+  ["stock_div_ratio", "주식배당",   "num"],
+  ["dividend_yield",  "시가배당률", "num"],
+  ["total_amount",    "배당금총액", "num"],
+  ["record_date",     "배당기준일", "ctr"],
+  ["board_date",      "결의일",     "ctr"],
+  ["source_url",      "원문",       "ctr"],
 ];
 
 // MM 의무대상만 볼지 여부 (전체 ↔ MM만)
 let mmOnly = false;
+let page   = 0;        // 0부터 시작하는 현재 쪽 번호
 
 function toggleMM() {
+  page = 0;
   mmOnly = !mmOnly;
   document.getElementById("btnMM").classList.toggle("active", mmOnly);
+  // MM 의무대상은 건수가 적으므로 켤 때 '전부 표시', 끄면 기본(50개씩)으로 되돌림
+  document.getElementById("fLimit").value = mmOnly ? "20000" : "50";
   load();
 }
 
 function esc(s) {
   return String(s ?? "").replace(/[&<>"]/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;" }[c]));
+}
+
+function goPage(p) { page = p; load(); window.scrollTo(0, 0); }
+
+// 쪽 버튼: ‹ 이전 · 1 2 3 … · 다음 › (현재 쪽 주변 최대 10개만 표시)
+function renderPager(d) {
+  const bar   = document.getElementById("pager");
+  const limit = d.limit || 50;
+  const total = d.total || 0;
+  const pages = Math.max(1, Math.ceil(total / limit));
+  if (total === 0) { bar.style.display = "none"; return; }
+
+  const WIN = 10;
+  let s = Math.max(0, page - Math.floor(WIN / 2));
+  let e = Math.min(pages, s + WIN);
+  s = Math.max(0, e - WIN);
+
+  let h = `<button onclick="goPage(0)" ${page === 0 ? "disabled" : ""}>«</button>`
+        + `<button onclick="goPage(${page - 1})" ${page === 0 ? "disabled" : ""}>‹</button>`;
+  for (let i = s; i < e; i++)
+    h += `<button class="${i === page ? "cur" : ""}" onclick="goPage(${i})">${i + 1}</button>`;
+  h += `<button onclick="goPage(${page + 1})" ${page >= pages - 1 ? "disabled" : ""}>›</button>`
+     + `<button onclick="goPage(${pages - 1})" ${page >= pages - 1 ? "disabled" : ""}>»</button>`;
+
+  const from = total ? d.offset + 1 : 0;
+  h += `<span class="rng">${from.toLocaleString()}–${(d.offset + d.count).toLocaleString()}`
+     + ` / 총 ${total.toLocaleString()}건 (${page + 1}/${pages}쪽)</span>`;
+  bar.innerHTML = h;
+  bar.style.display = "";
 }
 
 function render(d) {
@@ -113,23 +177,35 @@ function render(d) {
     "<tr>" + COLS.map(c => `<th>${c[1]}</th>`).join("") + "</tr>";
 
   // 본문
+  // 오늘 날짜(YYYY-MM-DD) — 공시일시 앞 10자와 비교
+  const t = new Date();
+  const today = `${t.getFullYear()}-${String(t.getMonth()+1).padStart(2,"0")}-${String(t.getDate()).padStart(2,"0")}`;
+  let todayCnt = 0;
+
   const html = d.rows.map(r => {
-    const isMM = (r["구분"] || "").toUpperCase() === "MM";   // MM 의무대상 여부만 구별
+    const isMM = (r["category"] || "").toUpperCase() === "MM";   // MM 의무대상 여부만 구별
+    const isToday = String(r["disclosed_at"] || "").slice(0, 10) === today;
+    if (isToday) todayCnt++;
     const tds = COLS.map(([key, , align]) => {
       let v = r[key] ?? "";
-      if (key === "원문URL")
+      if (key === "source_url")
         v = v ? `<a class="rpt" href="${esc(v)}" target="_blank">보기</a>` : "";
-      else if (key === "구분")
+      else if (key === "category")
         v = isMM ? `<span class="tag">MM</span>` : "";
+      else if (key === "corp_name")
+        v = esc(v) + (isToday ? `<span class="tag-new">NEW</span>` : "");
       else
         v = esc(v);
       return `<td class="${align}">${v}</td>`;
     }).join("");
-    return `<tr class="${isMM ? "mm" : ""}">${tds}</tr>`;
+    const cls = [isMM ? "mm" : "", isToday ? "today" : ""].filter(Boolean).join(" ");
+    return `<tr class="${cls}">${tds}</tr>`;
   }).join("");
 
   document.getElementById("tbody").innerHTML = html;
   document.getElementById("hCount").textContent = d.count.toLocaleString();
+  document.getElementById("hToday").textContent = todayCnt ? `${todayCnt}건` : "없음";
+  document.getElementById("todayBox").style.fontWeight = todayCnt ? "bold" : "normal";
   document.getElementById("status").style.display = "none";
   document.getElementById("tableWrap").style.display = "";
 }
@@ -138,6 +214,12 @@ function fillYears(years) {
   const sel = document.getElementById("fYear");
   if (sel.options.length > 1) return;              // 최초 1회만
   years.forEach(y => sel.insertAdjacentHTML("beforeend", `<option value="${y}">${y}</option>`));
+  // 기본값 = 현재 연도(목록에 있을 때). 선택 후 그 연도로 다시 조회.
+  const cur = String(new Date().getFullYear());
+  if (years.map(String).includes(cur)) {
+    sel.value = cur;
+    load();
+  }
 }
 
 async function load() {
@@ -147,6 +229,9 @@ async function load() {
   if (y) p.set("year", y);
   if (mmOnly) p.set("gubun", "MM");
   if (q) p.set("q", q);
+  const lim = parseInt(document.getElementById("fLimit").value, 10) || 50;
+  p.set("limit", lim);                 // 쪽당 건수
+  p.set("offset", page * lim);         // 현재 쪽 위치
   try {
     const res = await fetch("/api/dividend?" + p.toString());
     const d = await res.json();
@@ -158,6 +243,7 @@ async function load() {
     }
     fillYears(d.years || []);
     render(d);
+    renderPager(d);
   } catch (e) {
     document.getElementById("status").textContent = "조회 실패: " + e;
     document.getElementById("status").style.display = "";

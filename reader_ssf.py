@@ -23,6 +23,7 @@ import pywintypes
 _COM_BUSY = {-2147418111, -2147417846}   # RPC_E_CALL_REJECTED, RPC_E_SERVERCALL_RETRYLATER
 
 from common import BASE_DIR, BOOK_NAME, _pct, _num, _date, _colorscale_rank, _is_xl_error
+from common import EXCEL_LOCK
 from logger import get_logger
 log = get_logger(__name__)
 
@@ -768,11 +769,11 @@ class DashboardMonitor:
 
             _loop_t0 = time.time()
             try:
-                if ws is None:
-                    xl, ws = self._get_xl_ws()
-
-                _t0  = time.time()
-                data = self._read_full(ws)
+                _t0 = time.time()
+                with EXCEL_LOCK:            # dividend_excel 쓰기와 겹치지 않게
+                    if ws is None:
+                        xl, ws = self._get_xl_ws()
+                    data = self._read_full(ws)
                 _dt  = time.time() - _t0
                 _com_n += 1; _com_sum += _dt
                 if _dt > _com_max: _com_max = _dt

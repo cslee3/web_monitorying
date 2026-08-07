@@ -23,6 +23,7 @@ import datetime as dt
 import mysql.connector as _mysql        # MySQL 드라이버
 
 import dart_web as kd     # DART 웹 크롤러(KIND 대체). 인터페이스 호환이라 별칭 kd 유지.
+import dividend_record as _dr   # 공통 저장형태(컬럼·정규화·MM/ARB) — KIND 스택과 공유
 
 # ── 저장소: MySQL market_making.dividend ────────────────────────────────────
 DB_HOST     = "127.0.0.1"
@@ -42,52 +43,17 @@ DECISION_KEYWORDS = ("배당 결정", "배당결정", "금전배당", "주식배
 # 공시제목에 이 문구가 있으면 수집에서 제외 (본문 파싱도 하지 않음)
 #  · 부동산투자회사(REIT) 배당 — 우리 관심 종목군 아님
 #  · 자회사의 주요경영사항 — 지주사가 자회사 배당을 대신 공시한 건(지주사 본인 배당 아님)
-EXCLUDE_KEYWORDS = ("부동산투자회사", "자회사의 주요경영사항")
-
-COLUMNS = [
-    "acptno", "공시일시", "회사명", "종목코드", "시장",
-    "배당종류", "주당배당금_보통", "배당기준일", "배당구분",
-    "공시제목", "공시주체",
-    "주당배당금_종류", "주식배당_보통주", "시가배당율_보통", "배당금총액",
-    "이사회결의일", "원문URL", "collected_at",
-]
-# INSERT 시 함께 채우는 파생 컬럼(연도별 MM/ARB 구분 · 자회사 대신공시)
-INSERT_COLS = COLUMNS + ["구분", "자회사공시"]
+# ↓ 컬럼·제외키워드는 공통 모듈(dividend_record) 정의를 그대로 쓴다 — KIND 스택과 동일 보장
+EXCLUDE_KEYWORDS = _dr.EXCLUDE_KEYWORDS
+COLUMNS     = _dr.COLUMNS
+INSERT_COLS = _dr.ALL_COLS          # 원천 18 + 파생 2(구분·자회사공시)
 
 
 # %% ────────────────────────────────────────────────────────────────────────
 #    DB 초기화 / 조회  (MySQL)
 # ────────────────────────────────────────────────────────────────────────────
 # ※ 스키마는 db_initializer.init_dividend 와 동일. 있으면 그대로 쓰고 없으면 생성.
-_CREATE_SQL = """
-CREATE TABLE IF NOT EXISTS dividend (
-    id                INT AUTO_INCREMENT PRIMARY KEY,
-    acptno            VARCHAR(30)  NOT NULL,
-    `공시일시`         VARCHAR(30),
-    `회사명`           VARCHAR(150),
-    `종목코드`         VARCHAR(10),
-    `시장`             VARCHAR(20),
-    `배당종류`         VARCHAR(50),
-    `주당배당금_보통`   VARCHAR(50),
-    `배당기준일`       VARCHAR(30),
-    `배당구분`         VARCHAR(50),
-    `공시제목`         VARCHAR(500),
-    `공시주체`         VARCHAR(150),
-    `주당배당금_종류`   VARCHAR(255),
-    `주식배당_보통주`   VARCHAR(50),
-    `시가배당율_보통`   VARCHAR(50),
-    `배당금총액`       VARCHAR(50),
-    `이사회결의일`     VARCHAR(30),
-    `원문URL`         VARCHAR(1000),
-    collected_at      VARCHAR(30),
-    `구분`             VARCHAR(10),
-    `자회사공시`       VARCHAR(5),
-    UNIQUE KEY uk_acptno (acptno),
-    INDEX idx_code  (`종목코드`),
-    INDEX idx_date  (`공시일시`),
-    INDEX idx_gubun (`구분`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-"""
+_CREATE_SQL = _dr.CREATE_SQL
 
 
 def connect():
@@ -104,7 +70,7 @@ def connect():
 def get_watermark(conn):
     """저장된 공시 중 가장 최신 공시일시(문자열) 또는 None."""
     cur = conn.cursor()
-    cur.execute("SELECT MAX(`공시일시`) FROM dividend")
+    cur.execute("SELECT MAX(disclosed_at) FROM dividend")
     row = cur.fetchone()
     cur.close()
     return row[0] if row and row[0] else None
@@ -129,8 +95,8 @@ def export_watermark(path=CSV_PATH):
             return _CSV_CACHE["wm"]
         import pandas as pd
         df = pd.read_csv(path, dtype=str, encoding="utf-8-sig")
-        wm = (df["공시일시"].astype(str).max()
-              if "공시일시" in df.columns and len(df) else None)
+        wm = (df["disclosed_at"].astype(str).max()
+              if "disclosed_at" in df.columns and len(df) else None)
         _CSV_CACHE.update(mtime=mt, wm=wm)
         return wm
     except Exception:                        # noqa: BLE001
@@ -152,7 +118,7 @@ def _minus_business_days(d, n):
 def existing_acptnos(conn, since=None):
     cur = conn.cursor()
     if since:
-        cur.execute("SELECT acptno FROM dividend WHERE `공시일시` >= %s", (since,))
+        cur.execute("SELECT acptno FROM dividend WHERE disclosed_at >= %s", (since,))
     else:
         cur.execute("SELECT acptno FROM dividend")
     out = {r[0] for r in cur.fetchall()}
@@ -166,9 +132,9 @@ def rows_since(collected_at):
     conn = connect()
     cur = conn.cursor()
     cur.execute(
-        "SELECT `공시일시`,`회사명`,`종목코드`,`배당구분`,"
-        "`주당배당금_보통`,`주식배당_보통주`,`배당기준일` "
-        "FROM dividend WHERE collected_at >= %s ORDER BY `공시일시` DESC",
+        "SELECT disclosed_at,corp_name,stock_code,dividend_class,"
+        "dps_common,stock_div_ratio,record_date "
+        "FROM dividend WHERE collected_at >= %s ORDER BY disclosed_at DESC",
         (collected_at,))
     out = cur.fetchall()
     cur.close()
@@ -220,7 +186,7 @@ def reconstruct_from_csv():
     if df.empty:
         return -1
     df = df.reindex(columns=INSERT_COLS)
-    df = df.sort_values(["공시일시", "acptno"], ascending=True,
+    df = df.sort_values(["disclosed_at", "acptno"], ascending=True,
                         kind="stable").reset_index(drop=True)
     rows = [tuple(None if pd.isna(r[c]) else str(r[c]) for c in INSERT_COLS)
             for _, r in df.iterrows()]
@@ -316,26 +282,8 @@ def update(
             if verbose:
                 print(f"   ! {r['회사명']} 본문 파싱 실패: {e}")
             detail = {}
-        rec = {
-            "acptno": r["acptno"], "공시일시": r["공시일시"], "회사명": r["회사명"],
-            "종목코드": r["종목코드"],
-            "시장": r["시장"], "공시제목": detail.get("공시제목") or r["공시제목"],
-            "공시주체": r["공시주체"],
-            "배당구분": detail.get("배당구분"), "배당종류": detail.get("배당종류"),
-            "주당배당금_보통": detail.get("주당배당금_보통"),
-            "주당배당금_종류": detail.get("주당배당금_종류"),
-            "주식배당_보통주": detail.get("주식배당_보통주"),
-            "시가배당율_보통": detail.get("시가배당율_보통"),
-            "배당금총액": detail.get("배당금총액"),
-            "배당기준일": detail.get("배당기준일"),
-            "이사회결의일": detail.get("이사회결의일"),
-            "원문URL": detail.get("원문URL") or r["원문URL"],
-            "collected_at": now,
-        }
-        # 연도별 MM/ARB 구분 · 자회사 대신공시 파생 (DB에 함께 저장)
-        gubun, sub = _classify(rec["종목코드"], rec["공시일시"], rec["공시제목"])
-        rec["구분"] = gubun
-        rec["자회사공시"] = sub
+        # 공통 저장형태로 생성 (KIND 스택과 동일 — dividend_record.build_record)
+        rec = _dr.build_record(r, detail, now)
         cur.execute(ins_sql, [rec[c] for c in INSERT_COLS])
         inserted += cur.rowcount
         if verbose and (i % 10 == 0 or i == len(todo)):
@@ -356,10 +304,10 @@ def update(
 # %% ────────────────────────────────────────────────────────────────────────
 #    내보내기
 # ────────────────────────────────────────────────────────────────────────────
-def to_dataframe(order="공시일시 DESC"):
+def to_dataframe(order="disclosed_at DESC"):
     import pandas as pd
     parts = order.split()
-    col       = parts[0] if parts else "공시일시"
+    col       = parts[0] if parts else "disclosed_at"
     direction = parts[1] if len(parts) > 1 else ""
     conn = connect()
     cur = conn.cursor()
@@ -374,12 +322,12 @@ def to_dataframe(order="공시일시 DESC"):
 def export_csv(out_path=None):
     """전체 데이터를 CSV(dividend_export.csv)로 내보낸다. 마지막에 '구분'(MM/ARB)·자회사공시 컬럼.
     공시일시 오름차순(오래된 것 먼저) 저장. CSV라 연도탭·색칠은 없음(구분은 텍스트 컬럼)."""
-    df = to_dataframe(order="공시일시 ASC")
+    df = to_dataframe(order="disclosed_at ASC")
     df = _add_category(df)                # 마지막 '구분' 컬럼(MM/ARB, 연도별) 추가
     out_path = out_path or CSV_PATH
     df.to_csv(out_path, index=False, encoding="utf-8-sig")
-    n_mm  = int((df["구분"] == "MM").sum())  if "구분" in df.columns else 0
-    n_arb = int((df["구분"] == "ARB").sum()) if "구분" in df.columns else 0
+    n_mm  = int((df["category"] == "MM").sum())  if "category" in df.columns else 0
+    n_arb = int((df["category"] == "ARB").sum()) if "category" in df.columns else 0
     print(f"exported: {out_path} ({len(df)} rows, MM{n_mm}/ARB{n_arb})")
     return out_path
 
@@ -388,71 +336,19 @@ def export_csv(out_path=None):
 export_excel = export_csv
 
 
-def _codes_for_year(year):
-    """해당 연도의 (MM 의무대상, 차익거래) 종목코드 집합. 목록 없으면 빈 집합들."""
-    try:
-        import mm_obligation_stocks as m
-        return m.codes_for(year)
-    except Exception:                       # noqa: BLE001
-        return set(), set()
-
-
-# 지주사가 '자회사'의 배당을 대신 공시할 때 제목에 붙는 표준 문구.
-#  ('자회사'만으로 매칭하면 '부동산투자회사'(REIT) 등이 오검출되므로 이 전체 문구로 판별)
-_SUBSIDIARY_MARK = "자회사의 주요경영사항"
-
-
-def _bare_code(code) -> str:
-    """종목코드에서 'A' 접두사를 떼고 6자리 숫자만 반환(MM/ARB 목록과 매칭용).
-    저장은 'A002230' 형식이지만 mm_obligation_stocks 목록은 '002230' 형식이라 정규화한다."""
-    s = str(code or "").strip().upper()
-    return s[1:] if s.startswith("A") else s
-
-
-def _classify(code, 공시일시, 공시제목):
-    """한 건의 (구분, 자회사공시) 파생값. 무분류/비자회사는 NULL(초기 적재분과 표현 통일).
-    자회사 대신공시는 MM/ARB 예외(구분 NULL, 자회사공시 'Y')."""
-    is_sub = _SUBSIDIARY_MARK in str(공시제목 or "")
-    if is_sub:
-        return None, "Y"
-    mm, arb = _codes_for_year(str(공시일시 or "")[:4])
-    c = _bare_code(code)
-    g = "ARB" if c in arb else ("MM" if c in mm else None)
-    return g, None
+# ↓ 아래 파생/정규화 로직은 모두 공통 모듈(dividend_record)에 있다 — KIND 스택과 동일 동작 보장.
+#   여기서는 얇은 별칭만 두어 기존 호출부를 유지한다.
+_SUBSIDIARY_MARK = _dr.SUBSIDIARY_MARK
+_codes_for_year  = _dr._codes_for_year
+_bare_code       = _dr.bare_code
+_classify        = _dr.classify
 
 
 def _add_category(df):
-    """
-    내보내기용 파생 컬럼 추가한 df 반환 (연도별 목록 기준 재계산).
-      - '자회사공시' : 제목이 '자회사의 주요경영사항'이면 'Y'
-      - '구분'      : 연도별 목록 기준 MM / ARB / ''. 자회사공시(Y)는 예외로 '' 처리.
-    """
-    if "종목코드" not in df.columns:
+    """내보내기용 파생 컬럼(구분·자회사공시) 재계산 + 공통 형태로 정규화."""
+    if "stock_code" not in df.columns:
         return df
-    df = df.copy()
-    if "공시일시" in df.columns:
-        years = df["공시일시"].astype(str).str[:4].tolist()
-    else:
-        years = [""] * len(df)
-    if "공시제목" in df.columns:
-        is_sub = [_SUBSIDIARY_MARK in str(t) for t in df["공시제목"]]
-    else:
-        is_sub = [False] * len(df)
-    cache = {}
-    def _sets(y):
-        if y not in cache:
-            cache[y] = _codes_for_year(y)
-        return cache[y]
-    cats = []
-    for y, c, sub in zip(years, df["종목코드"].astype(str).map(_bare_code), is_sub):
-        if sub:
-            cats.append("")          # 자회사 대신공시 → 지주사 MM/ARB 와 무관(예외)
-            continue
-        mm, arb = _sets(y)
-        cats.append("ARB" if c in arb else ("MM" if c in mm else ""))
-    df["구분"] = cats
-    df["자회사공시"] = ["Y" if s else "" for s in is_sub]
-    return df
+    return _dr.normalize_df(df)
 
 
 if __name__ == "__main__":
