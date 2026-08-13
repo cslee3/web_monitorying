@@ -291,6 +291,8 @@ def update(
         time.sleep(sleep)
 
     conn.commit()
+    # 정정공시는 새 행으로 두지 않고 원본 행에 덮어쓴다 (dividend_record.amend_plan)
+    apply_amendments(conn, verbose=verbose)
     cur.execute("SELECT COUNT(*) FROM dividend")
     total = cur.fetchone()[0]
     cur.close()
@@ -317,6 +319,42 @@ def to_dataframe(order="disclosed_at DESC"):
     cur.close()
     conn.close()
     return pd.DataFrame(rows, columns=COLUMNS)
+
+
+def apply_amendments(conn=None, verbose=True):
+    """정정공시를 **원본 행에 덮어쓴다**. 반영한 건수를 돌려준다.
+
+    DART/KIND 모두 정정공시에 새 접수번호를 주므로, 접수번호로만 중복을 거르면
+    같은 배당건이 '원본 + 정정본' 두 줄로 남는다. 여기서는 새 행을 남기지 않고
+    원본 행의 내용만 정정본 값으로 갱신한 뒤 정정본 행을 지운다.
+    (판정·선별은 공통 모듈 dividend_record.amend_plan — KIND 스택과 동작 동일)
+
+    CSV 는 DB 에서 다시 만들어지므로 **DB 쪽을 정리해야** 행수가 어긋나지 않는다
+    (어긋나면 워처의 _csv_mismatch 가 매 주기 CSV 를 다시 쓴다)."""
+    own = conn is None
+    if own:
+        conn = connect()
+    plan = _dr.amend_plan(to_dataframe())
+    if not plan:
+        if own:
+            conn.close()
+        return 0
+    cur = conn.cursor()
+    for base_a, _latest_a, vals, drop in plan:
+        # 접수번호가 UNIQUE 이므로 **정정본 행을 먼저 지우고** 원본을 갱신한다.
+        for a in drop:
+            cur.execute(f"DELETE FROM {_dr.DB_TABLE} WHERE acptno=%s", (a,))
+        cols = [c for c in vals if c != "acptno" or vals[c]]
+        sets = ",".join(f"`{c}`=%s" for c in cols)
+        args = [vals[c] if str(vals[c]).strip() != "" else None for c in cols]
+        cur.execute(f"UPDATE {_dr.DB_TABLE} SET {sets} WHERE acptno=%s", args + [base_a])
+    conn.commit()
+    cur.close()
+    if verbose:
+        print(f"[정정] {len(plan)}건을 원본 행에 반영(새 행 생성 없음)")
+    if own:
+        conn.close()
+    return len(plan)
 
 
 def export_csv(out_path=None):

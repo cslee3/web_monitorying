@@ -75,6 +75,7 @@ def load_csv(path=CSV_PATH):
     df = df.reindex(columns=COLS).fillna("")
     df = df[df["acptno"].str.strip() != ""]                  # 접수번호 없는 행 제외
     df = df.drop_duplicates(subset="acptno", keep="last")    # 중복 접수번호 제거
+    df = _dr.merge_amendments(df, verbose=True)              # 정정 → 원본 행에 덮어쓰기
     # 오래된 것부터 넣어 id 1 = 최초 공시(도착순)
     df = df.sort_values(["disclosed_at", "acptno"], kind="stable").reset_index(drop=True)
     return df

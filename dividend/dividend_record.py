@@ -79,6 +79,117 @@ EXCLUDE_KEYWORDS = ("부동산투자회사", "자회사의 주요경영사항",
                     "추가상장", "투자유의안내", "시장조치안내")
 
 
+# ── 정정공시(같은 배당건의 재공시) ───────────────────────────────────────────
+#  DART/KIND 는 정정공시에 **새 접수번호**를 준다. 그래서 접수번호로만 중복을 걸러내면
+#  같은 배당건이 '원본 + 정정본' 두 줄로 남는다(2026-08 기준 300건/629행).
+#  정정본이 최신이자 정답이므로 원본은 버린다.
+#    · 조사 결과 299건은 정정 전후 내용이 완전히 동일했고,
+#      1건(지누스)만 값이 바뀌었다 — 원본을 버리면 그 틀린 값도 같이 정리된다.
+#  같은 배당건 판정 키 = 종목코드 · 배당구분 · 배당기준일 · 제목(정정표기·공백 제거)
+#    · 제목을 키에 넣는 이유: '결산배당'과 '감액배당'처럼 같은 날 같은 기준일로
+#      나가는 **별개 공시**를 하나로 합쳐버리지 않기 위해서.
+_AMEND_PREFIX_RE = re.compile(r"^\s*\[[^\]]*정정[^\]]*\]\s*")
+
+
+def strip_amend(title):
+    """제목에서 '[정정]'·'[기재정정]' 같은 머리표를 떼고 공백을 없앤 형태."""
+    return re.sub(r"\s+", "", _AMEND_PREFIX_RE.sub("", str(title or "")))
+
+
+def is_amendment(title):
+    """정정공시인지."""
+    return bool(_AMEND_PREFIX_RE.match(str(title or "")))
+
+
+def amend_key(row):
+    """같은 배당건으로 볼 기준. row 는 dict/Series (영문 컬럼)."""
+    g = (lambda k: str(row.get(k) or "").strip())
+    return (g("stock_code"), g("dividend_class"), g("record_date"), strip_amend(g("title")))
+
+
+# 정정본에서 원본 행으로 **덮어쓸** 컬럼.
+#  회사정보(corp_name·stock_code·market·filer)와 최초 공시일시(disclosed_at)는 원본 것을
+#  그대로 둔다 — "언제 처음 공시됐나"가 유지돼야 목록 순서와 이력이 흔들리지 않는다.
+#  접수번호·원문URL 은 정정본 것으로 바꾼다 — '원문 보기'가 정정된 문서를 가리켜야 하므로.
+AMEND_OVERWRITE = ["acptno", "title", "source_url",
+                   "dividend_type", "dps_common", "record_date", "dividend_class",
+                   "dps_preferred", "stock_div_ratio", "dividend_yield",
+                   "total_amount", "board_date", "collected_at"]
+
+
+def amend_plan(df):
+    """정정 반영 계획을 돌려준다.  [(원본 acptno, 정정본 acptno, {덮어쓸 컬럼: 값}), ...]
+
+    같은 배당건(amend_key)이 여러 줄이고 그 중 정정본이 있으면,
+      · 남길 행  = 가장 먼저 공시된 원본
+      · 덮어쓸 값 = 가장 늦게 공시된 정정본의 내용
+    정정본이 하나도 없는 그룹은 건드리지 않는다(결산배당/감액배당처럼 별개 공시일 수 있음)."""
+    groups = {}
+    for _, r in df.iterrows():
+        groups.setdefault(amend_key(r), []).append(r)
+    plan = []
+    for rows in groups.values():
+        if len(rows) < 2 or not any(is_amendment(r.get("title")) for r in rows):
+            continue
+        rows = sorted(rows, key=lambda r: (str(r.get("disclosed_at") or ""),
+                                           str(r.get("acptno") or "")))
+        base, latest = rows[0], rows[-1]
+        base_a   = str(base.get("acptno") or "").strip()
+        latest_a = str(latest.get("acptno") or "").strip()
+        if not base_a or base_a == latest_a:
+            continue
+        # **실제로 달라진 값만** 덮어쓴다.
+        #  · 정정본에서 그 항목이 비어 있으면(파싱 실패 등) 원본 값을 그대로 둔다
+        #    — 통째로 덮어쓰면 멀쩡한 값이 공란으로 지워진다.
+        #  · 값이 같으면 건드리지 않는다.
+        vals = {}
+        for c in AMEND_OVERWRITE:
+            if c not in df.columns:
+                continue
+            nv = str(latest.get(c) or "").strip()
+            ov = str(base.get(c) or "").strip()
+            if nv == "" or nv == ov:
+                continue
+            vals[c] = latest.get(c)
+        drop = [str(r.get("acptno") or "").strip() for r in rows[1:]]
+        plan.append((base_a, latest_a, vals, [a for a in drop if a]))
+    return plan
+
+
+def merge_amendments(df, verbose=False):
+    """정정 내용을 원본 행에 덮어쓰고 정정본 행은 없앤 DataFrame 을 돌려준다.
+    **행을 새로 만들지 않는다** — 같은 배당건은 항상 한 줄로 유지된다."""
+    plan = amend_plan(df)
+    if not plan:
+        return df
+    df = df.copy()
+    # 접수번호 → 행 위치. **덮어쓰기 전에** 만들어 둔다 —
+    # 원본 행의 acptno 를 정정본 것으로 바꾸므로, 나중에 acptno 로 찾으면 원본이
+    # 삭제 대상과 같은 번호가 되어 원본까지 지워진다.
+    pos = {}
+    for i, a in df["acptno"].astype(str).items():
+        pos.setdefault(a.strip(), i)
+    drop_idx = []
+    for base_a, _latest_a, vals, drop in plan:
+        bi = pos.get(base_a)
+        if bi is None:
+            continue
+        for c, v in vals.items():
+            df.loc[bi, c] = v
+        for a in drop:
+            di = pos.get(a)
+            if di is not None and di != bi:
+                drop_idx.append(di)
+    kept = df.drop(index=drop_idx)
+    if verbose:
+        # 접수번호·제목·원문URL·수집시각은 정정이면 항상 바뀌므로, 실제 '내용' 변경만 센다
+        meta = {"acptno", "title", "source_url", "collected_at"}
+        changed = sum(1 for _b, _l, v, _d in plan if set(v) - meta)
+        print(f"[정정] {len(plan)}건을 원본 행에 반영(내용 변경 {changed}건), "
+              f"정정본 {len(drop_idx)}행 제거 ({len(df)} → {len(kept)}행)")
+    return kept
+
+
 # ── DB 스키마 (단일 정의 — dividend_store·csv_to_db·db_initializer 가 공유) ──
 DB_TABLE = "dividend"
 

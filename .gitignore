@@ -34,6 +34,7 @@ webmonitoring/
 webmonitoring_*.zip
 banyoung/
 banyoung_*.zip
+dividend.zip
 
 # 런타임 로그
 *.log

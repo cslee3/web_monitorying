@@ -18,7 +18,7 @@ import pythoncom
 import win32com.client
 
 # ── 설정 ─────────────────────────────────────────────────────────────────────
-BOOK_NAME   = "MM파트_재무손익.xlsb"   # 열려있는 Excel 파일명 (부분일치, '0. ' 접두어 등 무관)
+BOOK_NAME   = "0. MM파트_재무손익.xlsb"   # 열려있는 Excel 파일명 (부분일치)
 SHEET_NAME  = "Report"                  # 월별 트렌드 표(주식/지수/차익/합계/장부금액 × 1~12월)가 있는 탭
 DATE_SHEET  = "PnL"                     # 기준일이 있는 탭
 DATE_CELL   = "C2"                      # 기준일 셀
@@ -397,7 +397,7 @@ def _merge_info(cell):
 PNL_GUBUN = ("시장", "괴리", "자금", "이론")
 PNL_ITEMS = ("합계", "주식파생", "지수파생", "주식차익", "ELW차익")
 # (대시보드 섹션명, PnL 탭 구분)
-_STMT_SECTIONS = [("Book PL", "이론"), ("Market PL", "시장순"),
+_STMT_SECTIONS = [("Book PL", "이론"), ("Market PL (After Funding Cost)", "시장순"),
                   ("Funding Cost", "자금")]
 # (그룹명, [(하위명, PnL 탭 항목), ...])
 _STMT_GROUPS = [("MM",  [("Stock", "주식파생"), ("Index", "지수파생")]),

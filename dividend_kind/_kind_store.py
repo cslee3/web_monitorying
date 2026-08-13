@@ -203,6 +203,8 @@ def collect(as_of=None, from_date=None, verbose=True):
     merged = pd.concat([existing, pd.DataFrame(new_rows, columns=COLUMNS)], ignore_index=True)
     merged = merged.drop_duplicates(subset="acptno", keep="last")
     merged = merged.sort_values("disclosed_at").reset_index(drop=True)
+    # 정정공시는 새 행으로 두지 않고 원본 행에 덮어쓴다 (DART 스택과 같은 규칙)
+    merged = _dr.merge_amendments(merged, verbose=verbose).reset_index(drop=True)
     export_csv(merged)      # 평면 CSV (DB 적재용)
     export_excel(merged)    # 연도탭 엑셀 (조회용)
     if verbose:
