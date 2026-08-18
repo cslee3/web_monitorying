@@ -15,7 +15,7 @@ import pywintypes
 
 _COM_BUSY = {-2147418111, -2147417846}
 
-from common import BASE_DIR, BOOK_NAME, _num, _colorscale_bg
+from common import BASE_DIR, BOOK_NAME, _num, _colorscale_bg, _is_xl_error
 from common import EXCEL_LOCK
 from logger import get_logger
 log = get_logger(__name__)
@@ -75,6 +75,86 @@ ALL_DETAIL_FMTS = {
     21: lambda v: _num(v, 0),
     22: lambda v: _num(v, 0),
 }
+
+# ── 월물별 그릭 (Position 시트 직접 집계) ─────────────────────────────────
+#  왜 필요한가
+#    상단 도표의 Delta 는 Option_DashBoard!G12 에서 오는데 그 수식이
+#      SUMIFS(Position!AB, D=기초자산코드, B=펀드)
+#    로 **만기 조건이 없다**. 만기주에 헷지 선물이 옛 월물에 남아 있으면
+#    그 값이 근월물 옵션과 한 칸에 더해진다.
+#      예) KT&G  8월물 선물 +84.00 + 9월물 순델타 12.62 = 96.62 로 표시
+#    %Gamma 는 반대로 옵션체인(계약코드 매칭)에서 와서 한 월물만 잡힌다 —
+#    즉 Delta 와 Gamma 가 서로 다른 대상을 재고 있었다.
+#
+#  여기서는 **엑셀을 건드리지 않고** Position 을 직접 읽어 만기(N열)로 갈라
+#  월물별 Delta·Gamma·Theo PnL 을 낸다. 선물과 옵션을 함께 더하므로
+#  그 월물의 순포지션(옵션 + 헷지)이 보인다.
+POS_SHEET  = "Position"
+DASH_SHEET = "DashBoard"
+POS_RANGE  = "B3:AC3000"
+
+# Position 열 오프셋 (B=0 기준)
+P_FUND, P_CODE, P_UNDER = 0, 1, 2
+P_EXP                   = 12     # N 만기
+P_MULT                  = 14     # P 승수
+P_THEO_EV, P_THEO_TR    = 23, 24 # Y,Z 이론 평가/매매손익
+P_DELTA, P_GAMMA        = 26, 27 # AB,AC
+
+# 어느 계정을 그 종목의 시장조성 포지션으로 볼지.
+# Option_DashBoard 의 G12/G132/G155 수식이 종목마다 다른 계정을 써서 그대로 옮겼다.
+FUNDS_DEFAULT = ("51002", "51201")            # 주식옵션 5종목: 옵션 + 헷지선물
+FUNDS_BY_CODE = {
+    "Q5G01P": ("51004", "51202"),             # KSQ150
+    "K2G01P": ("51005", "51202", "51203"),    # KP200
+}
+
+# 새 표의 열 (요약표와 별개 — Delta·Gamma·Theo PnL 만)
+MONTH_COLS = [("name", "종목"), ("delta", "Delta"),
+              ("gamma", "Gamma"), ("theo", "Theo PnL")]
+
+
+def _f(v):
+    """숫자만 통과. Excel 오류값(CVErr)은 0.
+    ⚠ '절대값 20억 이상'으로 오류를 판정하면 안 된다 — Position 의 평가금액·
+       거래대금은 조 단위까지 정상적으로 나온다(실측 최대 -6,215억)."""
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return 0.0 if _is_xl_error(v) else float(v)
+    return 0.0
+
+
+def _as_date(v):
+    """셀 값 → date 또는 None."""
+    if hasattr(v, "year"):
+        try:
+            return datetime.date(v.year, v.month, v.day)
+        except Exception:                      # noqa: BLE001
+            return None
+    return None
+
+
+def _agg_by_expiry(pos_vals, expiry):
+    """만기가 expiry 인 행만 기초자산코드별로 집계. {코드: {delta, gamma, theo}}
+
+    Delta 는 금액 기준이라 **승수(P열)로 나눠** 계약 환산한다. 엑셀은 승수를
+    /10·/10000·/50000·/250000 으로 하드코딩했는데, Position 에 계약별 승수가
+    있어 그걸 쓰면 월물이 굴러가도 안 깨진다(세 종목 모두 엑셀과 소수 2자리 일치)."""
+    out = {}
+    if expiry is None:
+        return out
+    for r in pos_vals:
+        if not r[P_CODE] or _as_date(r[P_EXP]) != expiry:
+            continue
+        code = str(r[P_UNDER] or "").strip()
+        if not code:
+            continue
+        if str(r[P_FUND] or "").strip() not in FUNDS_BY_CODE.get(code, FUNDS_DEFAULT):
+            continue
+        a = out.setdefault(code, {"delta": 0.0, "gamma": 0.0, "theo": 0.0})
+        a["delta"] += _f(r[P_DELTA]) / (_f(r[P_MULT]) or 1.0)
+        a["gamma"] += _f(r[P_GAMMA])                 # 선물은 감마 0이라 실질 옵션만
+        a["theo"]  += _f(r[P_THEO_EV]) + _f(r[P_THEO_TR])
+    return out
+
 
 class SsoMonitor:
     """
@@ -213,6 +293,42 @@ class SsoMonitor:
 
     # ── 전체 데이터 읽기 ──────────────────────────────────────────────────
 
+    def _read_month_tables(self, ws, all_vals):
+        """근월물/차월물 표 2벌. 엑셀 수식은 건드리지 않고 Position 을 직접 집계한다.
+        all_vals = B3:M9 (종목코드·종목명 순서를 요약표와 맞추기 위해 사용)."""
+        wb  = ws.Parent
+        pos = [r for r in wb.Sheets(POS_SHEET).Range(POS_RANGE).Value if r[P_CODE]]
+        db  = wb.Sheets(DASH_SHEET)
+
+        # 주식과 지수는 만기 체계가 다르다 (I2/I3 = 주식, AG2/AG3 = 지수)
+        exp = {"near": (_as_date(db.Range("I2").Value),  _as_date(db.Range("AG2").Value)),
+               "far":  (_as_date(db.Range("I3").Value),  _as_date(db.Range("AG3").Value))}
+
+        out = {}
+        for key in ("near", "far"):
+            e_stock, e_index = exp[key]
+            agg_s = _agg_by_expiry(pos, e_stock)
+            agg_i = agg_s if e_index == e_stock else _agg_by_expiry(pos, e_index)
+            rows = []
+            for row_data in all_vals:
+                code = str(row_data[0] or "").strip()
+                if not code:
+                    continue
+                is_idx = not code.isdigit()          # Q5G01P·K2G01P = 지수옵션
+                a = (agg_i if is_idx else agg_s).get(code)
+                rows.append({
+                    "name":  str(row_data[1] or code),
+                    "delta": _num(a["delta"], 2) if a else "-",
+                    "gamma": _num(a["gamma"], 2) if a else "-",
+                    "theo":  _num(a["theo"],  0) if a else "-",
+                })
+            out[key] = {
+                "label": (e_stock.strftime("%m/%d") if e_stock else "-"),
+                "label_index": (e_index.strftime("%m/%d") if e_index else "-"),
+                "rows": rows,
+            }
+        return out
+
     def _read_full(self, ws, with_detail=True):
         all_vals = ws.Range("B3:M9").Value
 
@@ -247,6 +363,7 @@ class SsoMonitor:
             "rows":     rows,
             "updated":  datetime.datetime.now().strftime("%H:%M:%S"),
             "detail":   self._parse_detail(ws) if with_detail else None,
+            "months":   self._read_month_tables(ws, all_vals) if with_detail else None,
         }
         return result
 
@@ -310,11 +427,19 @@ class SsoMonitor:
                             "bg":  new_bg,
                         })
 
+                # 월물 표는 작아서(7행×3열×2) 바뀔 때만 통째로 보낸다
+                months = data.get("months")
+                if months is None:
+                    data["months"] = months = prev_data.get("months")
+                payload = {"cells": changes, "updated": now_str}
+                if months and months != prev_data.get("months"):
+                    payload["months"] = months
+
                 # _full_data는 detail을 포함하므로 항상 갱신
                 data["updated"] = now_str
                 with self._full_lock:
                     self._full_data = data
-                self._push(json.dumps({"cells": changes, "updated": now_str}))
+                self._push(json.dumps(payload))
                 self._changes_since += len(changes)
                 if changes:
                     log.info(f"{now_str} — pushed {len(changes)} changes")

@@ -83,6 +83,21 @@
                   letter-spacing: 1px; text-transform: uppercase; cursor: pointer; border-bottom: 3px solid transparent; text-decoration: none; }
   .db-tabs .tab:hover { color: #fff; }
   .db-tabs .tab.active { color: #fff; border-bottom-color: #f0c040; background: rgba(255,255,255,0.06); }
+
+  /* ── 월물별 그릭 표 (요약표 오른쪽) ───────────────────────────── */
+  .sum-row { display: flex; align-items: flex-start; gap: 14px; flex-wrap: wrap; }
+  #monthSection .hdr {
+    display: flex; align-items: center; gap: 6px; margin: 0 0 3px 2px;
+  }
+  #monthSection .hdr .ttl { font-size: 11px; font-weight: bold; color: #15315c; }
+  #monthSection .hdr .exp { font-size: 10px; color: #777; }
+  #monthSection button {
+    font-size: 11px; padding: 1px 9px; cursor: pointer;
+    border: 1px solid #999; border-radius: 3px; background: #fff; color: #333;
+  }
+  #monthSection button.active { background: #202123; color: #fff; border-color: #202123; }
+  #monthTable td.neg { color: #0000ff; }
+  #monthTable td.pos { color: #ff0000; }
 </style>
 </head>
 <body>
@@ -103,13 +118,31 @@
 
 <div id="status">데이터 로딩 중...</div>
 
-<!-- 요약 테이블 -->
-<div id="summarySection" style="display:none">
-  <div class="tbl-wrap">
-    <table>
-      <thead id="thead"></thead>
-      <tbody id="tbody"></tbody>
-    </table>
+<!-- 요약 테이블 + 월물별 그릭 표 -->
+<div class="sum-row">
+  <div id="summarySection" style="display:none">
+    <div class="tbl-wrap">
+      <table>
+        <thead id="thead"></thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- 월물별 Delta/Gamma/Theo PnL — 버튼으로 근월/차월 전환 -->
+  <div id="monthSection" style="display:none">
+    <div class="hdr">
+      <span class="ttl">월물별</span>
+      <button id="btnNear" class="active" onclick="setMonth('near')">Expiry1</button>
+      <button id="btnFar" onclick="setMonth('far')">Expiry2</button>
+      <span class="exp" id="monthExp"></span>
+    </div>
+    <div class="tbl-wrap" id="monthBody">
+      <table id="monthTable">
+        <thead id="mthead"></thead>
+        <tbody id="mtbody"></tbody>
+      </table>
+    </div>
   </div>
 </div>
 
@@ -158,6 +191,7 @@ async function loadFull() {
     fullData = d;
     buildTable(d);
     buildButtons(d);
+    if (d.months) { monthData = d.months; renderMonth(); }
     connectStream();
     // 첫 번째 종목 자동 선택
     const firstCode = (d.rows[0]?.["0"] || {}).v;
@@ -232,7 +266,8 @@ function connectStream() {
     if (wasError) {
       wasError = false;
       fetch("/api/sso").then(r => r.ok ? r.json() : null)
-        .then(d => { if (d && !d.error) { fullData = d; buildTable(d); buildButtons(d); } }).catch(() => {});
+        .then(d => { if (d && !d.error) { fullData = d; buildTable(d); buildButtons(d);
+                       if (d.months) { monthData = d.months; renderMonth(); } } }).catch(() => {});
     }
   };
 
@@ -242,6 +277,7 @@ function connectStream() {
     if (d.type === "connected") { setMonState(d.running); return; }
     if (d.type === "monitor_paused")  { setMonState(false); return; }
     if (d.type === "monitor_resumed") { setMonState(true);  return; }
+    if (d.months) { monthData = d.months; renderMonth(); }
     applyChanges(d.cells, d.updated);
   };
 
@@ -260,6 +296,65 @@ function connectStream() {
       }
     }, 4000);
   }
+}
+
+/* ── 월물별 그릭 표 ───────────────────────────────────────────────
+   근월/차월 두 벌을 서버에서 받아두고 버튼으로 보여줄 쪽만 바꾼다.
+   요약표(왼쪽)는 그대로 두고 이 표만 별도로 그린다. */
+let monthData = null;     // {near:{label,label_index,rows}, far:{...}}
+let monthKey  = "near";
+let monthOn   = true;     // 표 펼침 여부 — 같은 버튼을 다시 누르면 접는다
+
+function setMonth(k) {
+  if (monthKey === k && monthOn) {
+    monthOn = false;                 // 켜져 있던 버튼 재클릭 → 접기
+  } else {
+    monthKey = k; monthOn = true;    // 다른 버튼 또는 접힌 상태 → 펼치기
+  }
+  document.getElementById("btnNear").classList.toggle("active", monthOn && monthKey === "near");
+  document.getElementById("btnFar").classList.toggle("active",  monthOn && monthKey === "far");
+  renderMonth();
+}
+
+function renderMonth() {
+  if (!monthData || !monthData[monthKey]) return;
+  const d    = monthData[monthKey];
+  const sec  = document.getElementById("monthSection");
+  const head = document.getElementById("mthead");
+  const body = document.getElementById("mtbody");
+
+  sec.style.display = "";                                   // 버튼줄은 항상 보이게
+  document.getElementById("monthBody").style.display = monthOn ? "" : "none";
+  if (!monthOn) {                                           // 접힘 — 표는 그리지 않음
+    document.getElementById("monthExp").textContent = "";
+    return;
+  }
+
+  if (!head.dataset.built) {
+    head.innerHTML = "<tr>" + ["종목", "Delta", "Gamma", "Theo PnL"]
+      .map(h => `<th>${h}</th>`).join("") + "</tr>";
+    head.dataset.built = "1";
+  }
+
+  // 만기일 표기 — 주식과 지수가 다르면 둘 다 보여준다
+  // 엑셀의 이름 정의와 같은 명칭을 쓴다 (DashBoard!I2/I3 = Expiry1/Expiry2,
+  // AG2/AG3 = IndexExpiry1/IndexExpiry2). 주식과 지수 만기가 다르면 둘 다 표기.
+  const nm = monthKey === "near" ? "Expiry1" : "Expiry2";
+  document.getElementById("monthExp").textContent =
+    d.label === d.label_index ? `${nm} ${d.label}`
+                              : `${nm} ${d.label} · Index${nm} ${d.label_index}`;
+
+  const cls = v => {
+    const n = parseFloat(String(v).replace(/,/g, ""));
+    return isNaN(n) || n === 0 ? "" : (n < 0 ? "neg" : "pos");
+  };
+  body.innerHTML = d.rows.map(r => `<tr>` +
+      `<td style="text-align:left">${r.name}</td>` +
+      `<td style="text-align:right" class="${cls(r.delta)}">${r.delta}</td>` +
+      `<td style="text-align:right" class="${cls(r.gamma)}">${r.gamma}</td>` +
+      `<td style="text-align:right" class="${cls(r.theo)}">${r.theo}</td>` +
+    `</tr>`).join("");
+  sec.style.display = "";
 }
 
 function applyChanges(cells, updated) {
