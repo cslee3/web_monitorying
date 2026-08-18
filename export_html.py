@@ -18,7 +18,7 @@ import pythoncom
 import win32com.client
 
 # ── 설정 ─────────────────────────────────────────────────────────────────────
-BOOK_NAME   = "0. MM파트_재무손익.xlsb"   # 열려있는 Excel 파일명 (부분일치)
+BOOK_NAME   = "0. MM파트_재무손익.xlsb"   # 열려있는 Excel 파일명 (부분일치, '0. ' 접두어 등 무관)
 SHEET_NAME  = "Report"                  # 월별 트렌드 표(주식/지수/차익/합계/장부금액 × 1~12월)가 있는 탭
 DATE_SHEET  = "PnL"                     # 기준일이 있는 탭
 DATE_CELL   = "C2"                      # 기준일 셀
