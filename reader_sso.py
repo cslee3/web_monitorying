@@ -389,7 +389,7 @@ class SsoMonitor:
             try:
                 _now = time.time()
                 _read_detail = (_now - _last_detail_ts) >= 1.0
-                with EXCEL_LOCK:            # dividend_excel 쓰기와 겹치지 않게
+                with EXCEL_LOCK:            # 다른 리더의 COM 호출과 겹치지 않게
                     if ws is None:
                         ws = self._get_ws()
                     data = self._read_full(ws, with_detail=_read_detail)

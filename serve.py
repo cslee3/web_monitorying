@@ -18,7 +18,6 @@ import os, sys, threading, msvcrt
 from queue import Empty
 import reader_ssf
 import reader_sso
-import dividend_excel   # Dividend_Auto 시트 자동 기록
 import logger
 
 app = Flask(__name__)
@@ -374,8 +373,7 @@ _CMD2    = "    #  LOG :  l=로그모드  x=로그저장                 #"
 #           9           12    2    8    2    6    2    6   1  → 48
 _CMD3    = "    #  ETC :  t=모니터모드  d=스냅샷  c=화면  q=종료 #"
 #           9         10                                       → 48
-_CMD4    = "    #  XL  :  v=배당모드(Dividend_Auto 시트 자동기록)#"
-_CMD_ROW = 19  # CMD> 가 출력되는 행 번호 (1-based)
+_CMD_ROW = 17  # CMD> 가 출력되는 행 번호 (1-based)
 
 _cmd_buf      = b""
 _kbd_disabled = False
@@ -419,8 +417,6 @@ def _collect():
         'db_conn': _db_connected(ssf),
         'ssf_cli': ssf_cli,
         'sso_cli': sso_cli,
-        'div_run': dividend_excel.monitor.is_running(),
-        'div_msg': dividend_excel.monitor.last_msg,
         'log_mode': _logger_mod.log_mode_name(),
     }
 
@@ -460,7 +456,6 @@ def _build_rows(st, t_str):
         'sso':   "    #  SSO Monitor   #" + _live(st['sso_run'])  + f"#  {xl_sso}  #",
         'db':    "    #  DB  Save      #" + _onoff(st['db_save']) + f"#  {db_info}  #",
         'cli':   f"    #  SSE Clients   #  SSF:{st['ssf_cli']:2d}  SSO:{st['sso_cli']:2d}               #",
-        'div':   "    #  Dividend XL   #" + _onoff(st['div_run']) + f"#  {_pad(st['div_msg'], 18)}  #",
         'log':   "    #  Log File      #" + _logmode(mode) + f"#  {log_info}  #",
     }
 
@@ -484,14 +479,12 @@ def _print_status():
         W(row['ssf']     + "\n")
         W(row['sso']     + "\n")
         W(row['db']      + "\n")
-        W(row['div']     + "\n")
         W(row['cli']     + "\n")
         W(row['log']     + "\n")
         W(_CMD_SEP       + "\n")
         W(_CMD1          + "\n")
         W(_CMD2          + "\n")
         W(_CMD3          + "\n")
-        W(_CMD4          + "\n")
         W(_CMD_SEP       + "\n")
         W("\n")
         W(f"    CMD> {_cmd_buf.decode('ascii', 'ignore')}\n")
@@ -505,17 +498,15 @@ def _print_status():
         W(row['ssf']     + "\n")   # line  6
         W(row['sso']     + "\n")   # line  7
         W(row['db']      + "\n")   # line  8
-        W(row['div']     + "\n")   # line  9
-        W(row['cli']     + "\n")   # line 10
-        W(row['log']     + "\n")   # line 11
-        W(_CMD_SEP       + "\n")   # line 12
-        W(_CMD1          + "\n")   # line 13
-        W(_CMD2          + "\n")   # line 14
-        W(_CMD3          + "\n")   # line 15
-        W(_CMD4          + "\n")   # line 16
-        W(_CMD_SEP       + "\n")   # line 17
-        W("\n")                    # line 18
-        W(f"    CMD> {_cmd_buf.decode('ascii', 'ignore')}\n")   # line 19
+        W(row['cli']     + "\n")   # line  9
+        W(row['log']     + "\n")   # line 10
+        W(_CMD_SEP       + "\n")   # line 11
+        W(_CMD1          + "\n")   # line 12
+        W(_CMD2          + "\n")   # line 13
+        W(_CMD3          + "\n")   # line 14
+        W(_CMD_SEP       + "\n")   # line 15
+        W("\n")                    # line 16
+        W(f"    CMD> {_cmd_buf.decode('ascii', 'ignore')}\n")   # line 17
     else:
         prev = _prev_status
         W(f"\033[4;1H{row['title']}")
@@ -525,12 +516,10 @@ def _print_status():
             W(f"\033[7;1H{row['sso']}")
         if st['db_save'] != prev['db_save'] or st['db_conn'] != prev['db_conn']:
             W(f"\033[8;1H{row['db']}")
-        if st['div_run'] != prev.get('div_run') or st['div_msg'] != prev.get('div_msg'):
-            W(f"\033[9;1H{row['div']}")
         if st['ssf_cli'] != prev['ssf_cli'] or st['sso_cli'] != prev['sso_cli']:
-            W(f"\033[10;1H{row['cli']}")
+            W(f"\033[9;1H{row['cli']}")
         if st['log_mode'] != prev.get('log_mode'):
-            W(f"\033[11;1H{row['log']}")
+            W(f"\033[10;1H{row['log']}")
 
     try:
         _COUT.write("".join(out))
@@ -678,16 +667,8 @@ def _ping_db():
     _log.info("DB 연결 확인 중...")
 
 
-def _toggle_dividend_excel():
-    """배당 업데이트 모드 ON/OFF (Dividend_Auto 시트 자동 기록)."""
-    on = dividend_excel.monitor.toggle()
-    _log.warning(f"배당 업데이트 모드 {'ON' if on else 'OFF'}"
-                 + (f" ({dividend_excel.WRITE_INTERVAL_SEC}초 주기)" if on else ""))
-
-
 def _dispatch(cmd):
     if   cmd == 't': _toggle_monitors()
-    elif cmd == 'v': _toggle_dividend_excel()
     elif cmd == 'b': _toggle_db_save()
     elif cmd == 'p': _ping_db()
     elif cmd == 'd': _manual_snapshot()
@@ -746,7 +727,6 @@ def start():
 
     threading.Thread(target=reader_ssf.monitor.run, daemon=True).start()
     threading.Thread(target=reader_sso.monitor.run, daemon=True).start()
-    threading.Thread(target=dividend_excel.monitor.run, daemon=True).start()  # Dividend_Auto 시트 기록
     threading.Thread(target=_status_loop, daemon=True).start()
     app.run(host="0.0.0.0", port=8080, debug=False, threaded=True, use_reloader=False)
 

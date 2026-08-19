@@ -96,6 +96,13 @@
     border: 1px solid #999; border-radius: 3px; background: #fff; color: #333;
   }
   #monthSection button.active { background: #202123; color: #fff; border-color: #202123; }
+  /* 열 너비 고정 — 값 자릿수에 따라 표가 넓어지면 창이 좁을 때 아래로 밀린다 */
+  #monthTable { table-layout: fixed; width: 340px; }
+  #monthTable th:nth-child(1), #monthTable td:nth-child(1) { width: 92px; }
+  #monthTable th:nth-child(2), #monthTable td:nth-child(2) { width: 62px; }
+  #monthTable th:nth-child(3), #monthTable td:nth-child(3) { width: 62px; }
+  #monthTable th:nth-child(4), #monthTable td:nth-child(4) { width: 124px; }
+  #monthSection { flex: none; }
   #monthTable td.neg { color: #0000ff; }
   #monthTable td.pos { color: #ff0000; }
 </style>

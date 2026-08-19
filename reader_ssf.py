@@ -770,7 +770,7 @@ class DashboardMonitor:
             _loop_t0 = time.time()
             try:
                 _t0 = time.time()
-                with EXCEL_LOCK:            # dividend_excel 쓰기와 겹치지 않게
+                with EXCEL_LOCK:            # 다른 리더의 COM 호출과 겹치지 않게
                     if ws is None:
                         xl, ws = self._get_xl_ws()
                     data = self._read_full(ws)
