@@ -632,7 +632,7 @@ def _copy_position():
 
 def _shutdown_routine():
     """일과 종료 — ① Copy Position ② 모니터 정지 ③ 저장 후 Excel 종료.
-    오후 8시에 자동으로도 돌지만(copy_position.scheduler) 수동으로도 실행한다.
+    오후 8시 30분에 자동으로도 돌지만(copy_position.scheduler) 수동으로도 실행한다.
     복사가 실패하면 Excel 을 닫지 않고 멈춘다."""
     def _do():
         import pythoncom
@@ -775,6 +775,11 @@ def start():
     threading.Thread(target=reader_ssf.monitor.run, daemon=True).start()
     threading.Thread(target=reader_sso.monitor.run, daemon=True).start()
     threading.Thread(target=_status_loop, daemon=True).start()
+    # 일과종료 예약 — 평일 SHUTDOWN_TIME(기본 20:00)에 'z' 와 같은 일을 한 번 수행
+    import copy_position
+    threading.Thread(target=copy_position.scheduler,
+                     kwargs={"pause_monitors": _pause_monitors, "log": _log},
+                     daemon=True).start()
     app.run(host="0.0.0.0", port=8080, debug=False, threaded=True, use_reloader=False)
 
 

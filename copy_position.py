@@ -58,7 +58,7 @@ BUSY_WAIT_SEC = 1.0
 #  ②를 먼저 하는 이유: 리더가 시트를 붙잡고 있으면 Excel 이 완전히 안 닫힌다.
 #  저장은 반드시 한다 — ①에서 쓴 T-1_Position 이 저장 안 되면 복사가 헛일이 된다.
 SHUTDOWN_ENABLED  = True
-SHUTDOWN_TIME     = (20, 0)    # 오후 8시
+SHUTDOWN_TIME     = (20, 30)   # 오후 8시 30분
 SHUTDOWN_WEEKDAYS_ONLY = True  # 주말엔 실행 안 함
 SAVE_BEFORE_QUIT  = True       # False 로 두면 저장 없이 종료(복사분 유실 주의)
 QUIT_EXCEL        = True       # False 면 복사·모니터정지까지만
