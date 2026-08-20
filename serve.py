@@ -372,8 +372,9 @@ _CMD1    = "    #  DB  :  b=저장모드  p=핑  a=수동저장  f=덤프   #"
 _CMD2    = "    #  LOG :  l=로그모드  x=로그저장                 #"
 #           9           12    2    8    2    6    2    6   1  → 48
 _CMD3    = "    #  ETC :  t=모니터모드  d=스냅샷  c=화면  q=종료 #"
+_CMD4    = "    #  XL  :  o=포지션복사(Position -> T-1_Position) #"
 #           9         10                                       → 48
-_CMD_ROW = 17  # CMD> 가 출력되는 행 번호 (1-based)
+_CMD_ROW = 18  # CMD> 가 출력되는 행 번호 (1-based)
 
 _cmd_buf      = b""
 _kbd_disabled = False
@@ -485,6 +486,7 @@ def _print_status():
         W(_CMD1          + "\n")
         W(_CMD2          + "\n")
         W(_CMD3          + "\n")
+        W(_CMD4          + "\n")
         W(_CMD_SEP       + "\n")
         W("\n")
         W(f"    CMD> {_cmd_buf.decode('ascii', 'ignore')}\n")
@@ -504,9 +506,10 @@ def _print_status():
         W(_CMD1          + "\n")   # line 12
         W(_CMD2          + "\n")   # line 13
         W(_CMD3          + "\n")   # line 14
-        W(_CMD_SEP       + "\n")   # line 15
-        W("\n")                    # line 16
-        W(f"    CMD> {_cmd_buf.decode('ascii', 'ignore')}\n")   # line 17
+        W(_CMD4          + "\n")   # line 15
+        W(_CMD_SEP       + "\n")   # line 16
+        W("\n")                    # line 17
+        W(f"    CMD> {_cmd_buf.decode('ascii', 'ignore')}\n")   # line 18
     else:
         prev = _prev_status
         W(f"\033[4;1H{row['title']}")
@@ -609,6 +612,24 @@ def _manual_snapshot():
     threading.Thread(target=_do, daemon=True).start()
 
 
+def _copy_position():
+    """DashBoard 의 [Copy Pos] 버튼과 같은 일 — Position 을 T-1_Position 에 누적.
+    수동 전용(자동 실행 없음). 같은 기준일자가 이미 있으면 스스로 중단한다."""
+    def _do():
+        import pythoncom
+        pythoncom.CoInitialize()          # 스레드에서 Excel COM 을 쓰므로 필수
+        try:
+            import copy_position
+            n, msg = copy_position.copy_position(verbose=False)
+            if n < 0:
+                _log.warning(f"포지션 복사 중단 — {msg}")
+            else:
+                _log.warning(f"포지션 복사 완료 — {msg}")
+        except Exception as e:            # noqa: BLE001
+            _log.error(f"포지션 복사 실패: {e}")
+    threading.Thread(target=_do, daemon=True).start()
+
+
 def _manual_db_save():
     import time
     m = reader_ssf.monitor
@@ -674,6 +695,7 @@ def _dispatch(cmd):
     elif cmd == 'd': _manual_snapshot()
     elif cmd == 'a': _manual_db_save()
     elif cmd == 'f': _manual_dump()
+    elif cmd == 'o': _copy_position()
     elif cmd == 'l': _toggle_log()
     elif cmd == 'x': _archive_log_now()
     elif cmd == 'c':
