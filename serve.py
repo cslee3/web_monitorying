@@ -372,7 +372,7 @@ _CMD1    = "    #  DB  :  b=저장모드  p=핑  a=수동저장  f=덤프   #"
 _CMD2    = "    #  LOG :  l=로그모드  x=로그저장                 #"
 #           9           12    2    8    2    6    2    6   1  → 48
 _CMD3    = "    #  ETC :  t=모니터모드  d=스냅샷  c=화면  q=종료 #"
-_CMD4    = "    #  XL  :  o=포지션복사(Position -> T-1_Position) #"
+_CMD4    = "    #  XL  :  o=포지션복사  z=일과종료(복사+정지)    #"
 #           9         10                                       → 48
 _CMD_ROW = 18  # CMD> 가 출력되는 행 번호 (1-based)
 
@@ -630,6 +630,30 @@ def _copy_position():
     threading.Thread(target=_do, daemon=True).start()
 
 
+def _shutdown_routine():
+    """일과 종료 — ① Copy Position ② 모니터 정지 ③ 저장 후 Excel 종료.
+    오후 8시에 자동으로도 돌지만(copy_position.scheduler) 수동으로도 실행한다.
+    복사가 실패하면 Excel 을 닫지 않고 멈춘다."""
+    def _do():
+        import pythoncom
+        pythoncom.CoInitialize()
+        try:
+            import copy_position
+            ok, steps = copy_position.shutdown(
+                pause_monitors=_pause_monitors, verbose=False, log=_log)
+            _log.warning("일과종료 " + ("완료" if ok else "실패") + " — " + " / ".join(steps))
+        except Exception as e:            # noqa: BLE001
+            _log.error(f"일과종료 실패: {e}")
+    threading.Thread(target=_do, daemon=True).start()
+
+
+def _pause_monitors():
+    """모니터 정지 ('t' 로 끄는 것과 동일). 종료 루틴이 COM 참조를 놓게 하려고 호출."""
+    reader_ssf.monitor.pause()
+    reader_sso.monitor.pause()
+    _log.warning("모니터 중지 (SSF + SSO)")
+
+
 def _manual_db_save():
     import time
     m = reader_ssf.monitor
@@ -696,6 +720,7 @@ def _dispatch(cmd):
     elif cmd == 'a': _manual_db_save()
     elif cmd == 'f': _manual_dump()
     elif cmd == 'o': _copy_position()
+    elif cmd == 'z': _shutdown_routine()
     elif cmd == 'l': _toggle_log()
     elif cmd == 'x': _archive_log_now()
     elif cmd == 'c':

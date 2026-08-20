@@ -50,6 +50,20 @@ CNT_NAME   = "PosCnt"   # 이름정의 → Position!$AI$1
 BUSY_RETRIES  = 8
 BUSY_WAIT_SEC = 1.0
 
+# ── 일과 종료 자동 루틴 ─────────────────────────────────────────────────────
+#  매일 SHUTDOWN_TIME 에 순서대로:
+#    ① Copy Position (Position → T-1_Position)
+#    ② 모니터 정지 (콘솔 't' 와 동일) — Excel COM 참조를 놓게 한다
+#    ③ 워크북 저장 후 Excel 종료
+#  ②를 먼저 하는 이유: 리더가 시트를 붙잡고 있으면 Excel 이 완전히 안 닫힌다.
+#  저장은 반드시 한다 — ①에서 쓴 T-1_Position 이 저장 안 되면 복사가 헛일이 된다.
+SHUTDOWN_ENABLED  = True
+SHUTDOWN_TIME     = (20, 0)    # 오후 8시
+SHUTDOWN_WEEKDAYS_ONLY = True  # 주말엔 실행 안 함
+SAVE_BEFORE_QUIT  = True       # False 로 두면 저장 없이 종료(복사분 유실 주의)
+QUIT_EXCEL        = True       # False 면 복사·모니터정지까지만
+RELEASE_WAIT_SEC  = 5          # 모니터 정지 후 COM 참조가 풀리길 기다리는 시간
+
 
 def _rty(fn):
     """Excel 이 바쁠 때(셀 편집·대화상자) 잠깐 쉬었다 재시도."""
@@ -65,7 +79,13 @@ def _rty(fn):
 def _get_book():
     """열려 있는 Excel 에서 모니터링 워크북을 찾는다.
     COM 컬렉션은 파이썬 for 로 돌리면 안 된다 — 인덱스 순회."""
-    xl = _rty(lambda: win32com.client.GetActiveObject("Excel.Application"))
+    try:
+        xl = _rty(lambda: win32com.client.GetActiveObject("Excel.Application"))
+    except pywintypes.com_error as e:
+        hr = e.args[0] if e.args else 0
+        if hr == -2147221021:                     # MK_E_UNAVAILABLE
+            raise RuntimeError("Excel 이 실행되어 있지 않습니다") from None
+        raise
     for i in range(1, _rty(lambda: xl.Workbooks.Count) + 1):
         wb = _rty(lambda i=i: xl.Workbooks.Item(i))
         if BOOK_NAME.lower() in str(_rty(lambda: wb.Name)).lower():
@@ -110,12 +130,15 @@ def copy_position(dry_run=False, force=False, verbose=True):
         last = FIRST_ROW - 1
     paste_row = last + 1
 
-    # ── 중복 실행 방지: 같은 기준일자가 이미 있으면 경고 ──
-    base_date = vals[0][0] if vals and vals[0] else None
-    dup = False
+    # ── 중복 실행 방지: T-1_Position 의 **전체 기준일자**를 확인 ──
+    #    마지막 행만 보면 놓친다 — 다른 날짜가 뒤에 한 번 더 들어간 경우
+    #    같은 날짜가 이미 중간에 있어도 못 잡는다. A열을 통째로 훑는다.
+    base_date = _as_date(vals[0][0]) if vals and vals[0] else None
+    dup_rows  = 0
     if base_date is not None and last >= FIRST_ROW:
-        prev = _rty(lambda: dst.Cells(last, 1).Value)
-        dup = (_as_date(prev) is not None and _as_date(prev) == _as_date(base_date))
+        col = _rty(lambda: dst.Range(f"A{FIRST_ROW}:A{last}").Value)
+        dup_rows = sum(1 for r in (col or []) if _as_date(r[0]) == base_date)
+    dup = dup_rows > 0
 
     msg = (f"{SRC_SHEET}!{src_addr} ({cnt}행) → {DST_SHEET}!A{paste_row} "
            f"기준일자 {_fmt(base_date)}")
@@ -124,10 +147,11 @@ def copy_position(dry_run=False, force=False, verbose=True):
         print(f"[copy_pos] {DST_SHEET} 마지막 행 {last} → {paste_row} 부터 붙여넣기")
     if dup:
         if not force:
-            return -1, (f"이미 같은 기준일자({_fmt(base_date)})가 {DST_SHEET} 끝에 있습니다. "
-                        f"중복 누적을 막았습니다. 강행하려면 --force")
+            return -1, (f"기준일자 {_fmt(base_date)} 가 {DST_SHEET} 에 이미 {dup_rows}행 "
+                        f"있습니다. 중복 누적을 막았습니다. 강행하려면 --force")
         if verbose:
-            print("[copy_pos] 경고: 같은 기준일자가 이미 있으나 --force 로 강행합니다")
+            print(f"[copy_pos] 경고: 기준일자 {_fmt(base_date)} 가 이미 {dup_rows}행 "
+                  f"있으나 --force 로 강행합니다")
     if dry_run:
         return 0, "dry-run — 실제로 쓰지 않았습니다"
 
@@ -138,6 +162,107 @@ def copy_position(dry_run=False, force=False, verbose=True):
     if verbose:
         print(f"[copy_pos] 완료 — {cnt}행 기록 ({DST_SHEET}!{tgt})")
     return cnt, f"{cnt}행 붙여넣기 완료"
+
+
+# ── 일과 종료 루틴 ──────────────────────────────────────────────────────────
+def shutdown(pause_monitors=None, dry_run=False, force=False, verbose=True, log=None):
+    """① Copy Position → ② 모니터 정지 → ③ 저장 후 Excel 종료.
+
+    pause_monitors : 모니터를 멈추는 함수(serve.py 가 넘겨준다). None 이면 건너뜀.
+    반환 (성공여부, 단계별 메시지 리스트)
+    """
+    def say(m):
+        if verbose:
+            print(f"[shutdown] {m}")
+        if log:
+            log.warning(f"일과종료: {m}")
+
+    steps, ok = [], True
+
+    # ① Copy Position
+    try:
+        n, msg = copy_position(dry_run=dry_run, force=force, verbose=False)
+        if n < 0:
+            steps.append(f"① 복사 건너뜀 — {msg}")   # 중복이면 정상적인 건너뜀
+        else:
+            steps.append(f"① 복사 {msg}")
+    except Exception as e:                     # noqa: BLE001
+        ok = False
+        steps.append(f"① 복사 실패 — {e}")
+        say(steps[-1])
+        return ok, steps                        # 복사가 안 됐으면 Excel 을 닫지 않는다
+    say(steps[-1])
+
+    # ② 모니터 정지 — Excel COM 참조를 놓게 한다
+    if pause_monitors is not None:
+        try:
+            pause_monitors()
+            steps.append("② 모니터 정지")
+        except Exception as e:                 # noqa: BLE001
+            steps.append(f"② 모니터 정지 실패 — {e}")
+        say(steps[-1])
+        if not dry_run:
+            time.sleep(RELEASE_WAIT_SEC)       # 리더가 ws 참조를 놓을 시간
+    else:
+        steps.append("② 모니터 정지 생략(핸들 없음)")
+        say(steps[-1])
+
+    # ③ 저장 후 Excel 종료
+    if not QUIT_EXCEL:
+        steps.append("③ Excel 종료 생략(QUIT_EXCEL=False)")
+        say(steps[-1])
+        return ok, steps
+    if dry_run:
+        steps.append("③ dry-run — 저장·종료하지 않음")
+        say(steps[-1])
+        return ok, steps
+    try:
+        xl, wb = _get_book()
+        if SAVE_BEFORE_QUIT:
+            _rty(lambda: wb.Save())
+            steps.append("③ 워크북 저장")
+            say(steps[-1])
+        _rty(lambda: xl.__setattr__("DisplayAlerts", False))
+        _rty(lambda: xl.Quit())
+        steps.append("③ Excel 종료")
+        say(steps[-1])
+    except Exception as e:                     # noqa: BLE001
+        ok = False
+        steps.append(f"③ 저장/종료 실패 — {e}")
+        say(steps[-1])
+    return ok, steps
+
+
+def scheduler(pause_monitors=None, log=None, interval=30):
+    """매일 SHUTDOWN_TIME 에 shutdown() 을 한 번 실행. serve.py 가 스레드로 띄운다.
+    같은 날 두 번 돌지 않는다. 실패하면 다음 주기에 다시 시도한다."""
+    pythoncom.CoInitialize()
+    done_date = None
+    last_err  = None
+    if log:
+        log.warning(f"일과종료 예약 {SHUTDOWN_TIME[0]:02d}:{SHUTDOWN_TIME[1]:02d} "
+                    f"({'평일만' if SHUTDOWN_WEEKDAYS_ONLY else '매일'}, "
+                    f"{'사용' if SHUTDOWN_ENABLED else '미사용'})")
+    while True:
+        try:
+            now = datetime.datetime.now()
+            if (SHUTDOWN_ENABLED and done_date != now.date()
+                    and (not SHUTDOWN_WEEKDAYS_ONLY or now.weekday() < 5)
+                    and (now.hour, now.minute) >= SHUTDOWN_TIME):
+                ok, steps = shutdown(pause_monitors=pause_monitors, verbose=False, log=log)
+                if ok:
+                    done_date = now.date()     # 성공한 날은 더 안 함
+                    last_err = None
+                else:
+                    err = steps[-1] if steps else "알 수 없음"
+                    if err != last_err and log:  # 같은 오류 반복 로그 방지
+                        log.error(f"일과종료 실패(재시도 예정) — {err}")
+                        last_err = err
+        except Exception as e:                 # noqa: BLE001
+            if log and str(e) != last_err:
+                log.error(f"일과종료 스케줄러 오류: {e}")
+                last_err = str(e)
+        time.sleep(interval)
 
 
 def _as_date(v):
@@ -154,10 +279,46 @@ def _fmt(v):
     return d.isoformat() if d else str(v)
 
 
+def quit_excel(save=None, verbose=True):
+    """워크북 저장 후 Excel 종료 (수동 실행용)."""
+    if save is None:
+        save = SAVE_BEFORE_QUIT
+    xl, wb = _get_book()
+    if save:
+        _rty(lambda: wb.Save())
+        if verbose:
+            print("[quit] 워크북 저장")
+    _rty(lambda: xl.__setattr__("DisplayAlerts", False))
+    _rty(lambda: xl.Quit())
+    if verbose:
+        print("[quit] Excel 종료")
+    return True
+
+
 def main(argv):
     dry   = "--dry-run" in argv
     force = "--force" in argv
     pythoncom.CoInitialize()
+
+    # 일과 종료 전체 루틴 (복사 → 저장 → Excel 종료). 모니터 정지는 serve.py 몫이라
+    # 단독 실행에서는 생략된다.
+    if "--shutdown" in argv:
+        ok, steps = shutdown(dry_run=dry, force=force)
+        print("[shutdown] " + ("완료" if ok else "실패"))
+        return 0 if ok else 1
+
+    # Excel 종료만
+    if "--quit-excel" in argv:
+        if dry:
+            print("[quit] dry-run — 실제로 닫지 않음")
+            return 0
+        try:
+            quit_excel(save=("--no-save" not in argv))
+        except Exception as e:             # noqa: BLE001
+            print(f"[quit] 실패: {e}")
+            return 1
+        return 0
+
     try:
         n, msg = copy_position(dry_run=dry, force=force)
     except Exception as e:                 # noqa: BLE001
