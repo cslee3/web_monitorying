@@ -63,6 +63,7 @@ SHUTDOWN_WEEKDAYS_ONLY = True  # 주말엔 실행 안 함
 SAVE_BEFORE_QUIT  = True       # False 로 두면 저장 없이 종료(복사분 유실 주의)
 QUIT_EXCEL        = True       # False 면 복사·모니터정지까지만
 RELEASE_WAIT_SEC  = 5          # 모니터 정지 후 COM 참조가 풀리길 기다리는 시간
+MAX_TRIES_PER_DAY = 3          # 실패해도 하루 이 횟수까지만 시도(대화상자 폭주 방지)
 
 
 def _rty(fn):
@@ -219,11 +220,17 @@ def shutdown(pause_monitors=None, dry_run=False, force=False, verbose=True, log=
     try:
         xl, wb = _get_book()
         if SAVE_BEFORE_QUIT:
-            _rty(lambda: wb.Save())
-            steps.append("③ 워크북 저장")
+            saved, smsg = _save_workbook(xl, wb)
+            steps.append(f"③ {smsg}")
             say(steps[-1])
-        _rty(lambda: xl.__setattr__("DisplayAlerts", False))
-        _rty(lambda: xl.Quit())
+            if not saved:
+                # 저장이 안 됐는데 닫으면 ①에서 넣은 T-1_Position 이 날아간다.
+                ok = False
+                steps.append("③ 저장 실패 — Excel 을 닫지 않습니다")
+                say(steps[-1])
+                return ok, steps
+        with _alerts_off(xl):
+            _rty(lambda: xl.Quit())
         steps.append("③ Excel 종료")
         say(steps[-1])
     except Exception as e:                     # noqa: BLE001
@@ -234,34 +241,46 @@ def shutdown(pause_monitors=None, dry_run=False, force=False, verbose=True, log=
 
 
 def scheduler(pause_monitors=None, log=None, interval=30):
-    """매일 SHUTDOWN_TIME 에 shutdown() 을 한 번 실행. serve.py 가 스레드로 띄운다.
-    같은 날 두 번 돌지 않는다. 실패하면 다음 주기에 다시 시도한다."""
+    """매일 SHUTDOWN_TIME 에 shutdown() 을 실행. serve.py 가 스레드로 띄운다.
+
+    ⚠ 실패해도 **하루 MAX_TRIES_PER_DAY 회까지만** 시도한다.
+      무한 재시도로 두면, 저장이 막힌 상태(읽기전용·동기화 충돌 등)에서
+      30초마다 저장을 시도해 '다른 이름으로 저장' 대화상자가 계속 쌓이고,
+      모달 창 하나만 떠도 Excel COM 이 막혀 리더까지 멎는다. 실제로 겪었다.
+      시도 소진 후에는 사람이 볼 수 있게 로그만 남기고 다음 날까지 쉰다."""
     pythoncom.CoInitialize()
-    done_date = None
-    last_err  = None
+    done_date = None      # 성공했거나 시도를 소진한 날짜
+    tries     = 0
+    try_date  = None
     if log:
         log.warning(f"일과종료 예약 {SHUTDOWN_TIME[0]:02d}:{SHUTDOWN_TIME[1]:02d} "
                     f"({'평일만' if SHUTDOWN_WEEKDAYS_ONLY else '매일'}, "
-                    f"{'사용' if SHUTDOWN_ENABLED else '미사용'})")
+                    f"{'사용' if SHUTDOWN_ENABLED else '미사용'}, "
+                    f"최대 {MAX_TRIES_PER_DAY}회)")
     while True:
         try:
             now = datetime.datetime.now()
             if (SHUTDOWN_ENABLED and done_date != now.date()
                     and (not SHUTDOWN_WEEKDAYS_ONLY or now.weekday() < 5)
                     and (now.hour, now.minute) >= SHUTDOWN_TIME):
+                if try_date != now.date():          # 날짜가 바뀌면 시도 횟수 초기화
+                    try_date, tries = now.date(), 0
+                tries += 1
                 ok, steps = shutdown(pause_monitors=pause_monitors, verbose=False, log=log)
                 if ok:
-                    done_date = now.date()     # 성공한 날은 더 안 함
-                    last_err = None
-                else:
-                    err = steps[-1] if steps else "알 수 없음"
-                    if err != last_err and log:  # 같은 오류 반복 로그 방지
-                        log.error(f"일과종료 실패(재시도 예정) — {err}")
-                        last_err = err
-        except Exception as e:                 # noqa: BLE001
-            if log and str(e) != last_err:
+                    done_date = now.date()
+                elif tries >= MAX_TRIES_PER_DAY:
+                    done_date = now.date()          # 오늘은 그만 — 사람이 처리할 몫
+                    if log:
+                        log.error(f"일과종료 {tries}회 실패 — 오늘은 중단합니다. "
+                                  f"마지막: {steps[-1] if steps else '알 수 없음'}")
+                elif log:
+                    log.error(f"일과종료 실패({tries}/{MAX_TRIES_PER_DAY}) — "
+                              f"{steps[-1] if steps else '알 수 없음'}")
+        except Exception as e:                      # noqa: BLE001
+            if log:
                 log.error(f"일과종료 스케줄러 오류: {e}")
-                last_err = str(e)
+            done_date = datetime.date.today()       # 예외도 하루 쉰다
         time.sleep(interval)
 
 
@@ -279,20 +298,71 @@ def _fmt(v):
     return d.isoformat() if d else str(v)
 
 
+class _alerts_off:
+    """DisplayAlerts 를 잠깐 끄고 **반드시 되돌리는** 컨텍스트.
+    켜둔 채 끝내면 그 Excel 세션에서 다른 경고까지 조용히 삼켜진다."""
+
+    def __init__(self, xl):
+        self.xl = xl
+        self.prev = True
+
+    def __enter__(self):
+        try:
+            self.prev = _rty(lambda: self.xl.DisplayAlerts)
+        except Exception:                  # noqa: BLE001
+            self.prev = True
+        try:
+            _rty(lambda: self.xl.__setattr__("DisplayAlerts", False))
+        except Exception:                  # noqa: BLE001
+            pass
+        return self
+
+    def __exit__(self, *exc):
+        try:
+            _rty(lambda: self.xl.__setattr__("DisplayAlerts", self.prev))
+        except Exception:                  # noqa: BLE001
+            pass                            # Excel 이 이미 닫혔으면 무시
+        return False
+
+
+def _save_workbook(xl, wb):
+    """워크북 저장. (성공여부, 메시지) 반환.
+
+    ⚠ DisplayAlerts 는 **저장 전에** 꺼야 한다. 저장 중 Excel 이 대화상자를 띄우면
+      (읽기전용·경로 없음 등) 자동화가 그 앞에서 멈추고 화면에 '다른 이름으로 저장'
+      창이 남는다. 끄고 나면 대화상자 대신 예외로 돌아오므로 처리할 수 있다.
+    저장이 불가능한 상태면 시도조차 하지 않고 사유를 돌려준다."""
+    if _rty(lambda: wb.ReadOnly):
+        return False, "읽기전용으로 열려 있어 저장할 수 없음(다른 곳에서 사용 중일 수 있음)"
+    if not str(_rty(lambda: wb.Path) or "").strip():
+        return False, "저장 경로가 없음(한 번도 저장한 적 없는 새 문서)"
+    if _rty(lambda: wb.Saved):
+        return True, "변경 없음(저장 생략)"
+    try:
+        with _alerts_off(xl):          # 저장 중 대화상자가 뜨면 자동화가 멈춘다
+            _rty(lambda: wb.Save())
+    except pywintypes.com_error as e:
+        return False, f"저장 실패 {e.args[0] if e.args else ''}"
+    return (True, "저장 완료") if _rty(lambda: wb.Saved) else (False, "저장했으나 반영 안 됨")
+
+
 def quit_excel(save=None, verbose=True):
-    """워크북 저장 후 Excel 종료 (수동 실행용)."""
+    """워크북 저장 후 Excel 종료 (수동 실행용). (성공여부, 메시지) 반환."""
     if save is None:
         save = SAVE_BEFORE_QUIT
     xl, wb = _get_book()
+    msg = "저장 생략"
     if save:
-        _rty(lambda: wb.Save())
+        ok, msg = _save_workbook(xl, wb)
         if verbose:
-            print("[quit] 워크북 저장")
-    _rty(lambda: xl.__setattr__("DisplayAlerts", False))
-    _rty(lambda: xl.Quit())
+            print(f"[quit] {msg}")
+        if not ok:
+            return False, msg          # 저장 실패면 닫지 않는다 — 작업분이 날아간다
+    with _alerts_off(xl):
+        _rty(lambda: xl.Quit())
     if verbose:
         print("[quit] Excel 종료")
-    return True
+    return True, msg
 
 
 def main(argv):
