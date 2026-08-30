@@ -57,8 +57,9 @@ DASH_ONLY_IPS = [
 _LOCAL_IPS = {"127.0.0.1", "::1", "localhost"}
 
 # DASH(첫 탭) 권한에서 차단할 경로 — SSF MM / SSO MM 탭과 SSO 데이터
-_FULL_ONLY_PAGES = {"/ssf_mm.html", "/sso_mm.html", "/dividend.html"}
-_FULL_ONLY_PREFIXES = ("/api/sso", "/api/dividend", "/archive/ssf_mm", "/archive/sso_mm")
+_FULL_ONLY_PAGES = {"/ssf_mm.html", "/ssf_mm_NEW.html", "/sso_mm.html", "/dividend.html"}
+_FULL_ONLY_PREFIXES = ("/api/sso", "/api/dividend", "/api/ssf/raw", "/api/ssf/layout",
+                       "/archive/ssf_mm", "/archive/sso_mm")
 
 
 def _ip_match(ip, entries):
@@ -133,7 +134,7 @@ def _sse_response(monitor):
 
 import re as _re
 _TAB_STRIP_RE = _re.compile(
-    r'[ \t]*<a class="tab"[^>]*id="tab(?:SSF|SSO|DIV)"[^>]*>.*?</a>[ \t]*\n?')
+    r'[ \t]*<a class="tab"[^>]*id="tab(?:SSFN|SSF|SSO|DIV)"[^>]*>.*?</a>[ \t]*\n?')
 
 
 def _render_dashboard():

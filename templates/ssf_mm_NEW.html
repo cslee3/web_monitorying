@@ -20,6 +20,7 @@
   .info-bar { display: flex; align-items: center; gap: 16px; padding: 5px 10px;
               background: #eef2f6; border-bottom: 1px solid #d0d8e0; flex-wrap: wrap; flex-shrink: 0; }
   .info-bar .item { font-size: 11px; }
+  .info-bar .frame-note { margin-left: auto; color: #7a8a99; }
   .info-bar .item b { font-weight: bold; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: #ccc;
          display: inline-block; margin-right: 6px; }
@@ -35,16 +36,23 @@
   .panes { display: flex; flex-direction: row; align-items: flex-start; gap: 12px; }
   .pane  { flex: none; }
   .pane .cap { font-size: 10px; color: #777; margin: 0 0 2px 2px; }
-  table.grid { border-collapse: collapse; }
+  /* 너비를 틀(엑셀 열 너비)이 정하므로 fixed. auto 면 내용이 열을 밀어낸다. */
+  table.grid { border-collapse: collapse; table-layout: fixed; }
   table.grid td {
     border: 1px solid #e6e6e6; padding: 2px 5px; font-size: 11.9px;
-    max-width: 220px; overflow: hidden;
+    overflow: hidden;
     /* 엑셀 셀 안 줄바꿈(Alt+Enter)을 그대로 살린다.
        예: 'Amount
 (Mil KRW)' — nowrap 이면 공백으로 뭉개진다.
        pre 는 줄바꿈만 지키고 그 외에는 줄을 안 바꾸므로 표가 안 흐트러진다. */
     white-space: pre;
     vertical-align: bottom;      /* 엑셀 표 헤더 기본. 다른 값은 틀에서 덮어씀 */
+  }
+  /* 엑셀에서 숨긴 열 — 자리(인덱스)는 남기고 폭만 없앤다.
+     행/열을 아예 빼버리면 조건부 서식의 좌표가 어긋난다. */
+  table.grid td.hidecol {
+    padding: 0 !important; border-left-width: 0 !important; border-right-width: 0 !important;
+    font-size: 0 !important; overflow: hidden;
   }
   /* 값이 방금 바뀐 칸을 잠깐 표시 */
   table.grid td.flash { background: #fff6c2 !important; transition: background 0.6s; }
@@ -62,10 +70,15 @@
 
 <div class="info-bar" id="infoBar" style="display:none">
   <span class="dot" id="liveDot"></span>
-  <div class="item">틀: <b id="hFrame">-</b></div>
-  <div class="item">만든 시각: <b id="hBuilt">-</b></div>
-  <div class="item">크기: <b id="hSize">-</b></div>
+  <div class="item">BaseDate: <b id="hBaseDate">-</b></div>
+  <div class="item">Ytd: <b id="hYtd">-</b></div>
+  <div class="item">I/R: <b id="hIr">-</b></div>
+  <div class="item">Expiry1: <b id="hExp1">-</b></div>
+  <div class="item">Expiry2: <b id="hExp2">-</b></div>
+  <div class="item">Delta Alert: <b id="hU3">-</b></div>
+  <div class="item">Excel Updated: <b id="hV3">-</b></div>
   <div class="updated">Updated: <span id="hUpdated">-</span></div>
+  <div class="item frame-note">틀 <b id="hFrame">-</b> · <b id="hBuilt">-</b></div>
 </div>
 
 <div id="status">틀을 불러오는 중...</div>
@@ -92,26 +105,94 @@ let panes  = [];               // [{def, cellEl[][], prevVal[][]}]
 /* ── 엑셀 표시형식 → 화면 문자열 ─────────────────────────────────────────
    엑셀 서식을 전부 흉내내지는 않는다. 실제로 쓰는 몇 가지만 처리하고
    나머지는 값을 그대로 보여준다(틀을 다시 뜨면 반영된다).           */
-function fmtValue(v, nf) {
-  if (v === "" || v === null || v === undefined) return "";
-  if (typeof v !== "number") return String(v);
+function fmtCell(v, nf) {
+  if (v === "" || v === null || v === undefined) return { t: "", c: "" };
+  if (typeof v !== "number") return { t: String(v), c: "" };
 
   // Excel 오류값(CVErr) 은 -2,147,500,000 ~ -2,146,000,000 대역으로 온다
-  if (v <= -2146000000 && v >= -2147500000) return "";
+  if (v <= -2146000000 && v >= -2147500000) return { t: "", c: "" };
 
-  const f = (nf || "").replace(/[_*].|"[^"]*"|\[[^\]]*\]/g, "");   // 장식 제거
-  if (f.includes("%")) {
-    const dec = (f.split(".")[1] || "").replace(/[^0#]/g, "").length;
-    return (v * 100).toFixed(dec) + "%";
+  // 표시형식은 최대 4구역: 양수;음수;0;문자
+  //   회계서식 '_-* #,##0_-;-* #,##0_-;_-* "-"_-;_-@_-' 의 셋째 구역이
+  //   0 을 '-' 로 보이게 한다. 구역을 안 나누면 화면엔 '0' 이 찍힌다.
+  //   등락률 '[빨강]"+"0.00%" ";[파랑]"-"0.00%" ";0.00%" "' 처럼
+  //   구역마다 색과 접두부호가 따로 붙는 것도 여기서 살린다.
+  const secs = splitFormat(nf || "");
+  let f, signInFormat = false;
+  if (v === 0)     f = secs[2] !== undefined ? secs[2] : secs[0];
+  else if (v < 0) {
+    if (secs[1] !== undefined) { f = secs[1]; signInFormat = true; }
+    else                         f = secs[0];
+  } else           f = secs[0];
+
+  const color = fmtColor(f);
+  const lit   = literalOnly(f);          // 숫자 자리 없이 글자만 있는 구역
+  if (lit !== null) return { t: lit, c: color };   // 예) 0 → '-'
+
+  // 색 지정 [..] · 자리맞춤 _x/*x 는 버리고, 따옴표 안 글자는 살린다
+  const clean = f.replace(/\[[^\]]*\]/g, "")
+                 .replace(/[_*]./g, "")
+                 .replace(/"([^"]*)"/g, "$1");
+
+  if (!clean || /^(G\/표준|General)$/i.test(clean)) {
+    return { t: Number.isInteger(v) ? v.toLocaleString()
+                                    : String(Math.round(v * 100) / 100), c: color };
   }
-  if (!f || /^(G\/표준|General)$/i.test(f)) {
-    return Number.isInteger(v) ? v.toLocaleString() : String(Math.round(v * 100) / 100);
+
+  const num = clean.match(/[#0][#0,.]*/);            // 숫자 자리 덩어리
+  if (!num) return { t: clean, c: color };
+  const pre  = clean.slice(0, num.index);            // 예) '+', '-', '₩'
+  const post = clean.slice(num.index + num[0].length);  // 예) '%', ' ', '원'
+
+  let n = signInFormat ? Math.abs(v) : v;   // 음수구역이 부호를 갖고 있으면 절대값
+  if (clean.includes("%")) n *= 100;
+  const dec  = decimals(clean);
+  const body = clean.includes(",")
+    ? Number(n.toFixed(dec)).toLocaleString(undefined,
+        { minimumFractionDigits: dec, maximumFractionDigits: dec })
+    : n.toFixed(dec);
+
+  return { t: pre + body + post, c: color };
+}
+
+/* 표시형식을 구역으로 나눈다. 따옴표 안의 ';' 는 구분자가 아니다. */
+function splitFormat(nf) {
+  const out = []; let cur = "", q = false;
+  for (const ch of nf) {
+    if (ch === '"') { q = !q; cur += ch; }
+    else if (ch === ";" && !q) { out.push(cur); cur = ""; }
+    else cur += ch;
   }
-  const dec = (f.split(".")[1] || "").replace(/[^0#]/g, "").length;
-  const comma = f.includes(",");
-  const s = v.toFixed(dec);
-  return comma ? Number(s).toLocaleString(undefined,
-            { minimumFractionDigits: dec, maximumFractionDigits: dec }) : s;
+  out.push(cur);
+  return out;
+}
+
+/* 표시형식의 색 지정 — 한글 엑셀은 [빨강], 영문은 [Red] */
+const _NF_COLORS = {
+  "빨강": "#ff0000", "red": "#ff0000", "파랑": "#0000ff", "blue": "#0000ff",
+  "녹색": "#008000", "green": "#008000", "노랑": "#ffd700", "yellow": "#ffd700",
+  "자홍": "#ff00ff", "magenta": "#ff00ff", "청록": "#00b0f0", "cyan": "#00b0f0",
+  "흰색": "#ffffff", "white": "#ffffff", "검정": "#000000", "black": "#000000",
+};
+function fmtColor(f) {
+  const m = String(f || "").match(/\[([^\]]+)\]/);
+  if (!m) return "";
+  return _NF_COLORS[m[1].trim().toLowerCase()] || "";
+}
+
+/* 숫자 자리(#0)가 없고 글자만 있는 구역이면 그 글자를 돌려준다. 아니면 null */
+function literalOnly(f) {
+  if (f === undefined || f === null) return null;
+  const body = f.replace(/\[[^\]]*\]/g, "").replace(/[_*]./g, "");
+  if (/[#0]/.test(body)) return null;
+  const m = body.match(/"([^"]*)"/);
+  if (m) return m[1];
+  const t = body.trim();
+  return t === "" ? "" : t;
+}
+
+function decimals(f) {
+  return ((f.split(".")[1] || "").match(/[0#]/g) || []).length;
 }
 
 /* ── 조건부 서식 재현 ────────────────────────────────────────────────────
@@ -187,6 +268,20 @@ function cellValueHit(v, rule) {
   }
 }
 
+/* 틀에서 온 원래 서식으로 되돌린다.
+   조건부 서식은 값에 따라 붙었다 떨어지는데, 떨어질 때 지워주지 않으면
+   한 번 빨개진 칸이 계속 빨간 채로 남는다.                              */
+function resetStyles(P) {
+  for (let r = 0; r < P.def.rows; r++) {
+    for (let c = 0; c < P.def.cols; c++) {
+      const td = P.cellEl[r] && P.cellEl[r][c];
+      if (!td) continue;
+      const col = P.fmtCol[r][c];
+      td.style.cssText = (td.dataset.base || "") + (col ? "; color:" + col : "");
+    }
+  }
+}
+
 /* 한 구역의 모든 칸에 조건부 서식을 적용한다. 값이 바뀔 때마다 다시 계산. */
 function applyConds(P, getVal) {
   const conds = P.def.conds || [];
@@ -230,6 +325,17 @@ function buildGrid(lay) {
   panes = [];
 
   (lay.panes || []).forEach((pn, pi) => {
+    // 엑셀 열 너비를 <colgroup> 으로 옮긴다. 숨긴 열은 0px 로 접는다.
+    //   ※ 열/행 숨김을 아예 빼버리면 조건부 서식의 좌표가 어긋난다.
+    //     자리는 남기고 크기만 0 으로 만든다.
+    const colw = pn.colw || [], colhide = pn.colhide || [];
+    const rowh = pn.rowh || [], rowhide = pn.rowhide || [];
+    let cg = "";
+    for (let c = 0; c < pn.cols; c++) {
+      const w = colhide[c] ? 0 : colw[c];
+      cg += `<col${w != null ? ` style="width:${w}px"` : ""}>`;
+    }
+
     const rows = [];
     for (let r = 0; r < pn.rows; r++) {
       let tds = "";
@@ -239,31 +345,38 @@ function buildGrid(lay) {
         const style = m.s >= 0 ? pal[m.s] : "";
         const cs = m.cs > 1 ? ` colspan="${m.cs}"` : "";
         const rs = m.rs > 1 ? ` rowspan="${m.rs}"` : "";
-        tds += `<td data-r="${r}" data-c="${c}"${cs}${rs}`
+        // 조건부 서식이 풀렸을 때 되돌아갈 원래 서식을 같이 들고 있는다
+        const hid = (colhide[c] && (m.cs || 1) === 1) ? ' class="hidecol"' : "";
+        tds += `<td data-r="${r}" data-c="${c}"${cs}${rs}${hid}`
+             + ` data-base="${style.replace(/"/g, '&quot;')}"`
              + (style ? ` style="${style}"` : "") + `></td>`;
       }
-      rows.push(`<tr>${tds}</tr>`);
+      const h = rowhide[r] ? 0 : rowh[r];
+      const rst = rowhide[r] ? ' style="display:none"'
+                             : (h != null ? ` style="height:${h}px"` : "");
+      rows.push(`<tr${rst}>${tds}</tr>`);
     }
     const div = document.createElement("div");
     div.className = "pane";
     div.innerHTML = `<div class="cap">${pn.name} · ${pn.range}</div>`
-                  + `<table class="grid"><tbody>${rows.join("")}</tbody></table>`;
+                  + `<table class="grid"><colgroup>${cg}</colgroup>`
+                  + `<tbody>${rows.join("")}</tbody></table>`;
     host.appendChild(div);
 
     // [행][열] → td 색인. 값 갱신 때 DOM 을 다시 훑지 않으려고 미리 잡아둔다.
-    const cellEl = [], prevVal = [], curVal = [];
-    for (let r = 0; r < pn.rows; r++) { cellEl.push([]); prevVal.push([]); curVal.push([]); }
+    const cellEl = [], prevVal = [], curVal = [], fmtCol = [];
+    for (let r = 0; r < pn.rows; r++) {
+      cellEl.push([]); prevVal.push([]); curVal.push([]); fmtCol.push([]);
+    }
     div.querySelectorAll("td").forEach(td => {
       cellEl[+td.dataset.r][+td.dataset.c] = td;
     });
-    panes.push({ def: pn, cellEl, prevVal, curVal });
+    panes.push({ def: pn, cellEl, prevVal, curVal, fmtCol });
   });
 
   document.getElementById("hFrame").textContent =
-    lay.sheet + " · " + (lay.panes || []).map(p => p.range).join(" | ");
+    lay.sheet + " " + (lay.panes || []).map(p => p.range).join(" | ");
   document.getElementById("hBuilt").textContent = lay.built_at || "-";
-  document.getElementById("hSize").textContent  =
-    (lay.panes || []).map(p => `${p.rows}x${p.cols}`).join(" + ");
   document.getElementById("infoBar").style.display = "";
   document.getElementById("status").style.display = "none";
   document.getElementById("gridWrap").style.display = "";
@@ -289,17 +402,49 @@ function applyValues(d) {
         P.prevVal[r][c] = raw;
         changed = true;
         const m = (pn.cells[r] || [])[c] || {};
-        td.textContent = fmtValue(raw, m.nf);
+        const f = fmtCell(raw, m.nf);
+        td.textContent = f.t;
+        P.fmtCol[r][c] = f.c;            // 표시형식이 지정한 글자색([빨강] 등)
         td.classList.add("flash");
         setTimeout(() => td.classList.remove("flash"), 600);
       }
     }
     // 색조는 구역 전체 값의 최소/최대에 따라 달라지므로, 한 칸만 바뀌어도
     // 그 규칙이 걸린 범위를 통째로 다시 칠한다.
-    if (changed) applyConds(P, (r, c) => P.curVal[r][c]);
+    // 조건이 풀린 칸은 원래 서식으로 돌아가야 하므로 먼저 전부 원복한다.
+    if (changed) { resetStyles(P); applyConds(P, (r, c) => P.curVal[r][c]); }
   }
+  fillInfoBar(vals);
   document.getElementById("hUpdated").textContent = d.updated || "";
   document.getElementById("liveDot").className = "dot live";
+}
+
+/* ── 상단 정보 바 ────────────────────────────────────────────────────────
+   SSF MM 화면과 같은 항목을 같은 자리에 보여준다. 값은 이미 받아 둔
+   원본 그리드(B2 기준)에서 그대로 꺼내 쓰므로 추가 요청이 없다.
+     C2 BaseDate · C3 Ytd · F2 I/R · I2 Expiry1 · I3 Expiry2
+     U3 Delta Alert · V3 Excel Updated                                    */
+const _BAR = [
+  ["hBaseDate", 0, 1, "date"], ["hYtd", 1, 1, "date"], ["hIr",   0, 4, "pct"],
+  ["hExp1",     0, 7, "date"], ["hExp2", 1, 7, "date"],
+  ["hU3",       1, 19, "raw"], ["hV3",  1, 20, "raw"],
+];
+
+function fillInfoBar(vals) {
+  for (const [id, r, c, kind] of _BAR) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    const v = (vals[r] || [])[c];
+    let t = "";
+    if (v !== undefined && v !== null && v !== "") {
+      if (kind === "date")     t = String(v).slice(0, 10);
+      else if (kind === "pct") t = typeof v === "number" ? (v * 100).toFixed(2) + "%" : String(v);
+      else                     t = typeof v === "number"
+                                   ? (v === 0 ? "-" : Math.round(v).toLocaleString())
+                                   : String(v).slice(0, 19);
+    }
+    el.textContent = t || "-";
+  }
 }
 
 function fail(msg) {

@@ -57,10 +57,34 @@ BUSY_WAIT_SEC = 1.0
 
 # Excel 상수
 _XL_NONE_COLORINDEX = -4142          # 채우기 없음
-_ALIGN  = {-4152: "right", -4131: "left", -4108: "center", 1: "general"}
+_ALIGN  = {-4152: "right", -4131: "left", -4108: "center", 1: "general",
+           -4130: "justify", 5: "left", 7: "center"}   # fill=left, centerAcross=center
 # 세로 정렬 — 셀 안에 줄바꿈이 있는 헤더(예: 'Amount\n(Mil KRW)')는
 # 아래 맞춤인 경우가 많아, 이걸 안 가져오면 화면에서 위로 붙어 보인다.
-_VALIGN = {-4107: "bottom", -4108: "middle", -4160: "top"}
+_VALIGN = {-4107: "bottom", -4108: "middle", -4160: "top", -4130: "middle"}
+
+# ── 테두리 ──────────────────────────────────────────────────────────────────
+#  엑셀 표는 굵은 구분선으로 섹션을 나눈다. 이걸 안 가져오면 화면이 밋밋해진다.
+#  읽기 비용 3.07 ms/셀(4방향) — 이벤트성 실행이라 감수한다.
+BORDER_EDGES = ((7, "left"), (8, "top"), (9, "bottom"), (10, "right"))
+_DIAG_EDGES  = ((5, "down"), (6, "up"))      # xlDiagonalDown / xlDiagonalUp
+_LS_NONE  = -4142                            # xlLineStyleNone
+_LS_STYLE = {1: "solid", -4115: "dashed", -4118: "dotted", -4119: "double",
+             4: "dashed", 5: "dashed", 13: "solid"}
+# Weight: 1=가는(hairline) 2=얇은(thin) -4138=중간(medium) 4=굵은(thick)
+_LS_WIDTH = {1: "1px", 2: "1px", -4138: "2px", 4: "3px"}
+
+# 글꼴 크기는 절대 pt 가 아니라 **시트 기본 글꼴 대비 비율**로 넣는다.
+# 엑셀은 맑은 고딕 10pt, 화면은 Segoe UI 11.9px 라 pt 를 그대로 쓰면 다 깨진다.
+BASE_FONT_PX = 11.9
+
+
+def _pt2px(pt):
+    """엑셀 pt(1/72인치) → 화면 px(1/96인치)"""
+    try:
+        return round(float(pt) * 96.0 / 72.0, 1)
+    except Exception:                          # noqa: BLE001
+        return None
 
 
 def _rty(fn):
@@ -229,44 +253,135 @@ def _read_conditions(ws, r1, c1, r2, c2, verbose=False):
     return out
 
 
-def _build_pane(area, nrow, ncol, style_id, verbose=False):
+def _cell_css(cell, std_font, std_size):
+    """셀 하나의 서식을 CSS 조각 목록으로. 엑셀에서 읽을 수 있는 건 다 읽는다."""
+    css = []
+
+    # ── 채우기 ──────────────────────────────────────────────────────────
+    try:
+        if _rty(lambda: cell.Interior.ColorIndex) != _XL_NONE_COLORINDEX:
+            bg = _color(_rty(lambda: cell.Interior.Color))
+            if bg and bg.lower() != "#ffffff":
+                css.append(f"background:{bg}")
+    except Exception:                          # noqa: BLE001
+        pass
+
+    # ── 글꼴 ────────────────────────────────────────────────────────────
+    try:
+        fg = _color(_rty(lambda: cell.Font.Color))
+        if fg and fg.lower() != "#000000":
+            css.append(f"color:{fg}")
+    except Exception:                          # noqa: BLE001
+        pass
+    try:
+        if _rty(lambda: cell.Font.Bold):
+            css.append("font-weight:bold")
+    except Exception:                          # noqa: BLE001
+        pass
+    try:
+        if _rty(lambda: cell.Font.Italic):
+            css.append("font-style:italic")
+    except Exception:                          # noqa: BLE001
+        pass
+    try:
+        deco = []
+        if int(_rty(lambda: cell.Font.Underline)) != -4142:   # xlUnderlineStyleNone
+            deco.append("underline")
+        if _rty(lambda: cell.Font.Strikethrough):
+            deco.append("line-through")
+        if deco:
+            css.append("text-decoration:" + " ".join(deco))
+    except Exception:                          # noqa: BLE001
+        pass
+    try:                                        # 시트 기본과 다를 때만
+        nm = str(_rty(lambda: cell.Font.Name) or "")
+        if nm and nm != std_font:
+            css.append(f"font-family:'{nm}',sans-serif")
+    except Exception:                          # noqa: BLE001
+        pass
+    try:
+        sz = float(_rty(lambda: cell.Font.Size) or 0)
+        if sz and std_size and abs(sz - std_size) > 0.1:
+            css.append(f"font-size:{round(BASE_FONT_PX * sz / std_size, 1)}px")
+    except Exception:                          # noqa: BLE001
+        pass
+
+    # ── 맞춤 ────────────────────────────────────────────────────────────
+    try:
+        al = _ALIGN.get(_rty(lambda: cell.HorizontalAlignment), "")
+        if al and al != "general":
+            css.append(f"text-align:{al}")
+    except Exception:                          # noqa: BLE001
+        pass
+    try:
+        va = _VALIGN.get(_rty(lambda: cell.VerticalAlignment), "")
+        if va and va != "bottom":              # 표의 기본값이 bottom 이라 생략
+            css.append(f"vertical-align:{va}")
+    except Exception:                          # noqa: BLE001
+        pass
+    try:                                        # 자동 줄바꿈 켜진 칸만 흘려 쓴다
+        if _rty(lambda: cell.WrapText):
+            css.append("white-space:pre-wrap")
+    except Exception:                          # noqa: BLE001
+        pass
+    try:
+        ind = int(_rty(lambda: cell.IndentLevel) or 0)
+        if ind:
+            css.append(f"padding-left:{5 + ind * 9}px")
+    except Exception:                          # noqa: BLE001
+        pass
+    try:                                        # 세로쓰기·기울인 헤더
+        ori = int(_rty(lambda: cell.Orientation) or 0)
+        if ori in (-4166, -4170):               # xlVertical / xlDownward
+            css.append("writing-mode:vertical-rl")
+        elif ori == -4171:                      # xlUpward
+            css.append("writing-mode:vertical-rl; transform:rotate(180deg)")
+        elif ori not in (0, -4128):             # 각도(-90~90)
+            css.append(f"display:inline-block; transform:rotate({-ori}deg)")
+    except Exception:                          # noqa: BLE001
+        pass
+
+    # ── 테두리 ──────────────────────────────────────────────────────────
+    #  기본 격자(1px #e6e6e6)를 덮어쓴다. 굵은 구분선이 표의 섹션을 나눈다.
+    for edge, side in BORDER_EDGES:
+        try:
+            b  = _rty(lambda edge=edge: cell.Borders(edge))
+            ls = int(_rty(lambda: b.LineStyle))
+            if ls == _LS_NONE:
+                continue
+            style = _LS_STYLE.get(ls, "solid")
+            width = _LS_WIDTH.get(int(_rty(lambda: b.Weight)), "1px")
+            col   = _color(_rty(lambda: b.Color)) or "#000000"
+            css.append(f"border-{side}:{width} {style} {col}")
+        except Exception:                      # noqa: BLE001
+            pass
+
+    # ── 대각선 ──────────────────────────────────────────────────────────
+    #  CSS 에 대각 테두리가 없어 그라디언트로 그린다. background 뒤에 와야
+    #  단축 속성(background:)에 안 지워진다.
+    for edge, kind in _DIAG_EDGES:
+        try:
+            b = _rty(lambda edge=edge: cell.Borders(edge))
+            if int(_rty(lambda: b.LineStyle)) == _LS_NONE:
+                continue
+            col = _color(_rty(lambda: b.Color)) or "#000000"
+            to  = "to bottom right" if kind == "down" else "to top right"
+            css.append(f"background-image:linear-gradient({to},"
+                       f"transparent 49.4%,{col} 49.4%,{col} 50.6%,transparent 50.6%)")
+        except Exception:                      # noqa: BLE001
+            pass
+
+    return css
+
+
+def _build_pane(area, nrow, ncol, style_id, std_font, std_size, verbose=False):
     """한 구역의 셀 서식을 훑어 [행][열] 메타 배열을 만든다."""
     cells = []
     for r in range(1, nrow + 1):
         row = []
         for c in range(1, ncol + 1):
             cell = _rty(lambda r=r, c=c: area.Cells(r, c))
-            css = []
-            try:
-                if _rty(lambda: cell.Interior.ColorIndex) != _XL_NONE_COLORINDEX:
-                    bg = _color(_rty(lambda: cell.Interior.Color))
-                    if bg and bg.lower() != "#ffffff":
-                        css.append(f"background:{bg}")
-            except Exception:                  # noqa: BLE001
-                pass
-            try:
-                fg = _color(_rty(lambda: cell.Font.Color))
-                if fg and fg.lower() != "#000000":
-                    css.append(f"color:{fg}")
-            except Exception:                  # noqa: BLE001
-                pass
-            try:
-                if _rty(lambda: cell.Font.Bold):
-                    css.append("font-weight:bold")
-            except Exception:                  # noqa: BLE001
-                pass
-            try:
-                al = _ALIGN.get(_rty(lambda: cell.HorizontalAlignment), "")
-                if al and al != "general":
-                    css.append(f"text-align:{al}")
-            except Exception:                  # noqa: BLE001
-                pass
-            try:
-                va = _VALIGN.get(_rty(lambda: cell.VerticalAlignment), "")
-                if va and va != "bottom":      # 표의 기본값이 bottom 이라 생략
-                    css.append(f"vertical-align:{va}")
-            except Exception:                  # noqa: BLE001
-                pass
+            css  = _cell_css(cell, std_font, std_size)
 
             # 병합 — 슬레이브 셀은 렌더링에서 건너뛴다
             cs = rs = 1
@@ -304,6 +419,34 @@ def _build_pane(area, nrow, ncol, style_id, verbose=False):
     return cells
 
 
+def _pane_metrics(ws, r1, c1, r2, c2, verbose=False):
+    """열 너비·행 높이·숨김 여부. 엑셀 비율을 그대로 화면에 옮기기 위한 값."""
+    colw, colhide, rowh, rowhide = [], [], [], []
+    for c in range(c1, c2 + 1):
+        col = _rty(lambda c=c: ws.Columns(c))
+        try:
+            colhide.append(1 if _rty(lambda: col.Hidden) else 0)
+        except Exception:                      # noqa: BLE001
+            colhide.append(0)
+        try:
+            colw.append(_pt2px(_rty(lambda: col.Width)))
+        except Exception:                      # noqa: BLE001
+            colw.append(None)
+    for r in range(r1, r2 + 1):
+        row = _rty(lambda r=r: ws.Rows(r))
+        try:
+            rowhide.append(1 if _rty(lambda: row.Hidden) else 0)
+        except Exception:                      # noqa: BLE001
+            rowhide.append(0)
+        try:
+            rowh.append(_pt2px(_rty(lambda: row.Height)))
+        except Exception:                      # noqa: BLE001
+            rowh.append(None)
+    if verbose:
+        print(f"   너비/높이: 숨긴 열 {sum(colhide)}개, 숨긴 행 {sum(rowhide)}개")
+    return colw, colhide, rowh, rowhide
+
+
 def build(sheet=DEFAULT_SHEET, panes=None, out=DEFAULT_OUT, verbose=True):
     """구역들의 틀을 떠서 JSON 하나로 저장. 저장 경로 반환.
 
@@ -312,6 +455,13 @@ def build(sheet=DEFAULT_SHEET, panes=None, out=DEFAULT_OUT, verbose=True):
     각 구역의 (row_off, col_off) 를 함께 적어 둔다 — 추가 COM 읽기가 없다."""
     panes = panes if panes is not None else DEFAULT_PANES
     ws = _get_sheet(sheet)
+
+    # 시트 기본 글꼴 — 셀마다 이것과 다를 때만 글꼴/크기를 적는다
+    try:
+        std_font = str(_rty(lambda: ws.Cells(1, 1).Font.Name) or "")
+        std_size = float(_rty(lambda: ws.Cells(1, 1).Font.Size) or 10.0)
+    except Exception:                          # noqa: BLE001
+        std_font, std_size = "", 10.0
 
     o_row, o_col = _split_addr(GRID_ORIGIN + ":" + GRID_ORIGIN)[:2]
     palette, pidx = [], {}
@@ -333,7 +483,10 @@ def build(sheet=DEFAULT_SHEET, panes=None, out=DEFAULT_OUT, verbose=True):
             print(f"[layout] {name}: {sheet}!{rng} = {nrow}행 x {ncol}열 "
                   f"({nrow*ncol}셀) 읽는 중...")
         area = _rty(lambda rng=rng: ws.Range(rng))
-        cells = _build_pane(area, nrow, ncol, style_id, verbose)
+        cells = _build_pane(area, nrow, ncol, style_id,
+                            std_font, std_size, verbose)
+        colw, colhide, rowh, rowhide = _pane_metrics(ws, r1, c1, r2, c2,
+                                                     verbose)
         conds = _read_conditions(ws, r1, c1, r2, c2, verbose)
         text  = _rty(lambda: area.Value)
         text  = [[("" if v is None else str(v)) for v in rw] for rw in text]
@@ -343,6 +496,8 @@ def build(sheet=DEFAULT_SHEET, panes=None, out=DEFAULT_OUT, verbose=True):
             "row_off": r1 - o_row,          # 원본 그리드에서 잘라낼 위치
             "col_off": c1 - o_col,
             "cells": cells, "text": text,
+            "colw": colw, "colhide": colhide,   # 엑셀 열 너비(px)·숨김
+            "rowh": rowh, "rowhide": rowhide,   # 엑셀 행 높이(px)·숨김
             "conds": conds,                 # 조건부 서식 규칙(색은 화면이 값으로 계산)
         })
 
@@ -351,6 +506,7 @@ def build(sheet=DEFAULT_SHEET, panes=None, out=DEFAULT_OUT, verbose=True):
         "book":  BOOK_NAME,
         "sheet": sheet,
         "origin": GRID_ORIGIN,
+        "std_font": std_font, "std_size": std_size,
         "palette": palette,                  # 구역들이 공유
         "panes": out_panes,
     }
