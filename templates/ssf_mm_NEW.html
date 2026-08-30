@@ -39,7 +39,7 @@
   /* 너비를 틀(엑셀 열 너비)이 정하므로 fixed. auto 면 내용이 열을 밀어낸다. */
   table.grid { border-collapse: collapse; table-layout: fixed; }
   table.grid td {
-    border: 1px solid #e6e6e6; padding: 2px 5px; font-size: 11.9px;
+    border: 1px solid var(--gridline, #d0d7de); padding: 2px 5px; font-size: 11.9px;
     overflow: hidden;
     /* 엑셀 셀 안 줄바꿈(Alt+Enter)을 그대로 살린다.
        예: 'Amount
@@ -374,6 +374,10 @@ function buildGrid(lay) {
     panes.push({ def: pn, cellEl, prevVal, curVal, fmtCol });
   });
 
+  // 테두리가 없는 자리에 깔리는 격자 = 엑셀 눈금선. 엑셀에서 끄면 화면도 끈다.
+  document.documentElement.style.setProperty(
+    "--gridline", lay.gridlines === false ? "transparent"
+                                          : (lay.gridline_color || "#d0d7de"));
   document.getElementById("hFrame").textContent =
     lay.sheet + " " + (lay.panes || []).map(p => p.range).join(" | ");
   document.getElementById("hBuilt").textContent = lay.built_at || "-";

@@ -3,8 +3,8 @@
 build_layout.py — 엑셀에서 화면 '틀'을 떠서 JSON 으로 저장한다.
 
 왜 나눠 두는가 (실측 근거)
-    값 일괄 읽기      1 ms   ← 0.05초 루프가 매번 하는 일
-    셀별 서식 읽기    4.7 초  ← 4,700 배
+    값 일괄 읽기      1 ms      ← 0.05초 루프가 매번 하는 일
+    셀별 서식 읽기    11~30 초   ← 1만 배 이상 (엑셀이 바쁘면 더)
   둘을 같은 주기로 돌릴 수 없다. 그래서
     · **틀**(헤더·병합·색·자릿수·정렬)은 이 스크립트로 **이벤트성 1회** 추출 → JSON
     · **값**은 지금처럼 리더가 0.05초마다 일괄로 읽어 틀에 채운다
@@ -87,6 +87,38 @@ def _pt2px(pt):
         return None
 
 
+# 눈금선 — 테두리가 **없는** 자리에 엑셀이 깔아두는 회색 격자.
+#  엑셀 기본은 '자동'(xlAutomatic)이고 실제 색은 테마가 정하므로 COM 이 0 을
+#  돌려준다. 그 경우 엑셀이 실제로 그리는 색을 쓴다.
+_XL_AUTOMATIC   = -4105
+GRIDLINE_AUTO   = "#d0d7de"
+
+
+def _gridline(wb, xl):
+    """(보임 여부, CSS 색). 창이 없으면 보임/기본색으로 친다."""
+    win = None
+    try:
+        if int(_rty(lambda: wb.Windows.Count)) > 0:
+            win = _rty(lambda: wb.Windows.Item(1))
+    except Exception:                          # noqa: BLE001
+        pass
+    if win is None:
+        try:
+            win = _rty(lambda: xl.ActiveWindow)
+        except Exception:                      # noqa: BLE001
+            return True, GRIDLINE_AUTO
+    try:
+        show = bool(_rty(lambda: win.DisplayGridlines))
+    except Exception:                          # noqa: BLE001
+        show = True
+    try:
+        if int(_rty(lambda: win.GridlineColorIndex)) == _XL_AUTOMATIC:
+            return show, GRIDLINE_AUTO
+        return show, (_color(_rty(lambda: win.GridlineColor)) or GRIDLINE_AUTO)
+    except Exception:                          # noqa: BLE001
+        return show, GRIDLINE_AUTO
+
+
 def _rty(fn):
     for i in range(BUSY_RETRIES):
         try:
@@ -107,7 +139,7 @@ def _get_sheet(sheet):
     for i in range(1, _rty(lambda: xl.Workbooks.Count) + 1):
         wb = _rty(lambda i=i: xl.Workbooks.Item(i))
         if BOOK_NAME.lower() in str(_rty(lambda: wb.Name)).lower():
-            return _rty(lambda: wb.Sheets(sheet))
+            return _rty(lambda: wb.Sheets(sheet)), wb, xl
     raise RuntimeError(f"'{BOOK_NAME}' 이(가) Excel 에 열려있지 않습니다")
 
 
@@ -454,7 +486,8 @@ def build(sheet=DEFAULT_SHEET, panes=None, out=DEFAULT_OUT, verbose=True):
     값은 리더가 읽는 GRID_ORIGIN 기준 그리드에서 잘라 쓰므로,
     각 구역의 (row_off, col_off) 를 함께 적어 둔다 — 추가 COM 읽기가 없다."""
     panes = panes if panes is not None else DEFAULT_PANES
-    ws = _get_sheet(sheet)
+    ws, wb, xl = _get_sheet(sheet)
+    grid_show, grid_color = _gridline(wb, xl)
 
     # 시트 기본 글꼴 — 셀마다 이것과 다를 때만 글꼴/크기를 적는다
     try:
@@ -507,6 +540,8 @@ def build(sheet=DEFAULT_SHEET, panes=None, out=DEFAULT_OUT, verbose=True):
         "sheet": sheet,
         "origin": GRID_ORIGIN,
         "std_font": std_font, "std_size": std_size,
+        # 테두리가 없는 자리에 깔 격자. 엑셀에서 눈금선을 끄면 화면도 꺼진다.
+        "gridlines": grid_show, "gridline_color": grid_color,
         "palette": palette,                  # 구역들이 공유
         "panes": out_panes,
     }
@@ -536,6 +571,8 @@ def show(out=DEFAULT_OUT):
         print(f"[layout] 저장된 틀이 없습니다: {out}")
         return 1
     print(f"[layout] {d['sheet']}  기준 {d['origin']}  만든 시각 {d['built_at']}")
+    print(f"         기본글꼴 {d.get('std_font')} {d.get('std_size')}pt · "
+          f"눈금선 {'켬' if d.get('gridlines') else '끔'} {d.get('gridline_color')}")
     print(f"         스타일 {len(d['palette'])}종, 구역 {len(d['panes'])}개")
     for pn in d["panes"]:
         merged = sum(1 for rw in pn["cells"] for c in rw
