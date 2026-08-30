@@ -101,6 +101,7 @@
 const POLL_MS = 1000;          // 값 갱신 주기
 let layout = null;             // 틀 (구역 여러 개)
 let panes  = [];               // [{def, cellEl[][], prevVal[][]}]
+let layoutBuilt = null;        // 틀 파일 수정시각 — 바뀌면 틀을 다시 받는다
 
 /* ── 엑셀 표시형식 → 화면 문자열 ─────────────────────────────────────────
    엑셀 서식을 전부 흉내내지는 않는다. 실제로 쓰는 몇 가지만 처리하고
@@ -481,7 +482,13 @@ async function poll() {
     if (res.ok) {
       const d = await res.json();
       if (d.error) document.getElementById("liveDot").className = "dot error";
-      else applyValues(d);
+      // 서버 콘솔에서 'y' 로 틀을 다시 뜨면 layout_built 가 바뀐다.
+      // 그때만 틀을 다시 받아 표를 새로 짠다 — 평소엔 값만 갈아끼운다.
+      else if (layoutBuilt !== null && d.layout_built && d.layout_built !== layoutBuilt) {
+        layoutBuilt = d.layout_built;
+        loadLayout().then(ok => { if (ok) applyValues(d); });
+      }
+      else { layoutBuilt = d.layout_built ?? layoutBuilt; applyValues(d); }
     } else {
       document.getElementById("liveDot").className = "dot error";
     }

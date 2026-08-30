@@ -206,7 +206,19 @@ def api_ssf_raw():
         "cols":    len(grid[0]) if grid else 0,
         "values":  [[_cell(v) for v in row] for row in grid],
         "updated": _dt.datetime.now().strftime("%H:%M:%S"),
+        # 콘솔 'y' 로 틀을 다시 뜨면 이 값이 바뀐다 → 화면이 알아서 새 틀을 받는다
+        "layout_built": _layout_mtime(),
     })
+
+
+def _layout_mtime():
+    """틀 파일의 수정 시각. 90KB JSON 을 매초 파싱하지 않으려고 mtime 만 본다."""
+    import build_layout
+    path = os.path.join(BASE_DIR, build_layout.DEFAULT_OUT)
+    try:
+        return int(os.path.getmtime(path))
+    except OSError:
+        return 0
 
 
 # ── SSO MM (Option_DashBoard 탭) ──────────────────────────────────────────
@@ -413,8 +425,9 @@ _CMD2    = "    #  LOG :  l=로그모드  x=로그저장                 #"
 #           9           12    2    8    2    6    2    6   1  → 48
 _CMD3    = "    #  ETC :  t=모니터모드  d=스냅샷  c=화면  q=종료 #"
 _CMD4    = "    #  XL  :  o=포지션복사  z=일과종료(복사+정지)    #"
+_CMD5    = "    #  NEW :  y=틀 다시뜨기(엑셀 서식 → 화면)        #"
 #           9         10                                       → 48
-_CMD_ROW = 18  # CMD> 가 출력되는 행 번호 (1-based)
+_CMD_ROW = 19  # CMD> 가 출력되는 행 번호 (1-based)
 
 _cmd_buf      = b""
 _kbd_disabled = False
@@ -527,6 +540,7 @@ def _print_status():
         W(_CMD2          + "\n")
         W(_CMD3          + "\n")
         W(_CMD4          + "\n")
+        W(_CMD5          + "\n")
         W(_CMD_SEP       + "\n")
         W("\n")
         W(f"    CMD> {_cmd_buf.decode('ascii', 'ignore')}\n")
@@ -547,9 +561,10 @@ def _print_status():
         W(_CMD2          + "\n")   # line 13
         W(_CMD3          + "\n")   # line 14
         W(_CMD4          + "\n")   # line 15
-        W(_CMD_SEP       + "\n")   # line 16
-        W("\n")                    # line 17
-        W(f"    CMD> {_cmd_buf.decode('ascii', 'ignore')}\n")   # line 18
+        W(_CMD5          + "\n")   # line 16
+        W(_CMD_SEP       + "\n")   # line 17
+        W("\n")                    # line 18
+        W(f"    CMD> {_cmd_buf.decode('ascii', 'ignore')}\n")   # line 19
     else:
         prev = _prev_status
         W(f"\033[4;1H{row['title']}")
@@ -687,6 +702,46 @@ def _shutdown_routine():
     threading.Thread(target=_do, daemon=True).start()
 
 
+_layout_busy = False
+
+
+def _rebuild_layout():
+    """SSF MM NEW 화면의 '틀'을 엑셀에서 다시 뜬다 (build_layout.py 와 같은 일).
+
+    셀별 서식 읽기라 11~30초 걸린다. 그동안 COM 을 통째로 잡으면 시세가 멈추므로
+    build_layout 이 **행 단위로** EXCEL_LOCK 을 잡았다 놓는다 — 리더는 그 틈에 읽는다.
+    다 뜨면 화면이 다음 폴링에서 스스로 새 틀을 집어간다(layout_built 비교)."""
+    global _layout_busy
+    if _layout_busy:
+        _log.warning("틀 뜨는 중입니다 — 잠시 기다리세요")
+        return
+
+    _layout_busy = True
+
+    def _do():
+        global _layout_busy
+        import time as _t
+        import pythoncom
+        pythoncom.CoInitialize()          # 스레드에서 Excel COM 을 쓰므로 필수
+        t0 = _t.time()
+        try:
+            import build_layout
+            _log.warning("틀 뜨기 시작 — 11~30초 걸립니다 (시세는 계속 갱신됨)")
+            build_layout.build(verbose=False)
+            d = build_layout.load()
+            panes = " | ".join(f"{p['name']} {p['range']}" for p in (d or {}).get("panes", []))
+            _log.warning(f"틀 뜨기 완료 ({_t.time()-t0:.0f}초) — {panes}"
+                         f" · 스타일 {len((d or {}).get('palette', []))}종")
+        except Exception as e:            # noqa: BLE001
+            _log.error(f"틀 뜨기 실패: {e}")
+        finally:
+            _layout_busy = False
+            pythoncom.CoUninitialize()
+
+    import threading
+    threading.Thread(target=_do, daemon=True).start()
+
+
 def _pause_monitors():
     """모니터 정지 ('t' 로 끄는 것과 동일). 종료 루틴이 COM 참조를 놓게 하려고 호출."""
     reader_ssf.monitor.pause()
@@ -761,6 +816,7 @@ def _dispatch(cmd):
     elif cmd == 'f': _manual_dump()
     elif cmd == 'o': _copy_position()
     elif cmd == 'z': _shutdown_routine()
+    elif cmd == 'y': _rebuild_layout()
     elif cmd == 'l': _toggle_log()
     elif cmd == 'x': _archive_log_now()
     elif cmd == 'c':

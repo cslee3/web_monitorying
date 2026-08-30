@@ -35,7 +35,7 @@ import pythoncom
 import pywintypes
 import win32com.client
 
-from common import BASE_DIR, BOOK_NAME
+from common import BASE_DIR, BOOK_NAME, EXCEL_LOCK
 
 _COM_BUSY = {-2147418111, -2147417846}
 
@@ -411,44 +411,47 @@ def _build_pane(area, nrow, ncol, style_id, std_font, std_size, verbose=False):
     cells = []
     for r in range(1, nrow + 1):
         row = []
-        for c in range(1, ncol + 1):
-            cell = _rty(lambda r=r, c=c: area.Cells(r, c))
-            css  = _cell_css(cell, std_font, std_size)
+        # 한 행씩 잡았다 놓는다. 통째로 잡으면 리더가 30초 동안 시세를 못 읽는다.
+        with EXCEL_LOCK:
+            for c in range(1, ncol + 1):
+                cell = _rty(lambda r=r, c=c: area.Cells(r, c))
+                css  = _cell_css(cell, std_font, std_size)
 
-            # 병합 — 슬레이브 셀은 렌더링에서 건너뛴다
-            cs = rs = 1
-            skip = False
-            try:
-                if _rty(lambda: cell.MergeCells):
-                    ma = _rty(lambda: cell.MergeArea)
-                    m  = _rty(lambda: ma.Cells(1, 1))
-                    if (_rty(lambda: cell.Row) == _rty(lambda: m.Row)
-                            and _rty(lambda: cell.Column) == _rty(lambda: m.Column)):
-                        cs = int(_rty(lambda: ma.Columns.Count))
-                        rs = int(_rty(lambda: ma.Rows.Count))
-                    else:
-                        skip = True
-            except Exception:                  # noqa: BLE001
-                pass
+                # 병합 — 슬레이브 셀은 렌더링에서 건너뛴다
+                cs = rs = 1
+                skip = False
+                try:
+                    if _rty(lambda: cell.MergeCells):
+                        ma = _rty(lambda: cell.MergeArea)
+                        m  = _rty(lambda: ma.Cells(1, 1))
+                        if (_rty(lambda: cell.Row) == _rty(lambda: m.Row)
+                                and _rty(lambda: cell.Column) == _rty(lambda: m.Column)):
+                            cs = int(_rty(lambda: ma.Columns.Count))
+                            rs = int(_rty(lambda: ma.Rows.Count))
+                        else:
+                            skip = True
+                except Exception:              # noqa: BLE001
+                    pass
 
-            item = {"s": style_id("; ".join(css))}
-            if cs != 1:
-                item["cs"] = cs
-            if rs != 1:
-                item["rs"] = rs
-            if skip:
-                item["skip"] = 1
-            try:
-                nf = str(_rty(lambda: cell.NumberFormat) or "")
-                if nf and nf not in ("General", "@", "G/표준"):
-                    item["nf"] = nf
-            except Exception:                  # noqa: BLE001
-                pass
-            row.append(item)
+                item = {"s": style_id("; ".join(css))}
+                if cs != 1:
+                    item["cs"] = cs
+                if rs != 1:
+                    item["rs"] = rs
+                if skip:
+                    item["skip"] = 1
+                try:
+                    nf = str(_rty(lambda: cell.NumberFormat) or "")
+                    if nf and nf not in ("General", "@", "G/표준"):
+                        item["nf"] = nf
+                except Exception:              # noqa: BLE001
+                    pass
+                row.append(item)
         cells.append(row)
         if verbose and r % 10 == 0:
             print(f"   .. {r}/{nrow}행")
     return cells
+
 
 
 def _pane_metrics(ws, r1, c1, r2, c2, verbose=False):
@@ -518,11 +521,14 @@ def build(sheet=DEFAULT_SHEET, panes=None, out=DEFAULT_OUT, verbose=True):
         area = _rty(lambda rng=rng: ws.Range(rng))
         cells = _build_pane(area, nrow, ncol, style_id,
                             std_font, std_size, verbose)
-        colw, colhide, rowh, rowhide = _pane_metrics(ws, r1, c1, r2, c2,
-                                                     verbose)
-        conds = _read_conditions(ws, r1, c1, r2, c2, verbose)
-        text  = _rty(lambda: area.Value)
-        text  = [[("" if v is None else str(v)) for v in rw] for rw in text]
+        with EXCEL_LOCK:
+            colw, colhide, rowh, rowhide = _pane_metrics(
+                ws, r1, c1, r2, c2, verbose)
+        with EXCEL_LOCK:
+            conds = _read_conditions(ws, r1, c1, r2, c2, verbose)
+        with EXCEL_LOCK:
+            text = _rty(lambda: area.Value)
+        text = [[("" if v is None else str(v)) for v in rw] for rw in text]
         out_panes.append({
             "name": name, "range": rng,
             "rows": nrow, "cols": ncol,
