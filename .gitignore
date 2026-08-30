@@ -29,6 +29,9 @@ wheels/
 vba_dump.txt
 vba_dump.py
 
+# 엑셀에서 뜬 화면 틀 (build_layout.py 산출물 — PC마다 다시 뜬다)
+layout_*.json
+
 # 배포 빌드 산출물
 webmonitoring/
 webmonitoring_*.zip

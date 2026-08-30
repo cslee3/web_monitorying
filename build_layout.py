@@ -1,0 +1,432 @@
+# -*- coding: utf-8 -*-
+"""
+build_layout.py — 엑셀에서 화면 '틀'을 떠서 JSON 으로 저장한다.
+
+왜 나눠 두는가 (실측 근거)
+    값 일괄 읽기      1 ms   ← 0.05초 루프가 매번 하는 일
+    셀별 서식 읽기    4.7 초  ← 4,700 배
+  둘을 같은 주기로 돌릴 수 없다. 그래서
+    · **틀**(헤더·병합·색·자릿수·정렬)은 이 스크립트로 **이벤트성 1회** 추출 → JSON
+    · **값**은 지금처럼 리더가 0.05초마다 일괄로 읽어 틀에 채운다
+  한 번 만든 틀은 다시 만들기 전까지 그대로 쓴다(서버를 재시작해도 유지).
+
+화면은 **구역(pane) 여러 개를 왼쪽부터 나란히** 배치한다. 기본값:
+    main = DashBoard!B5:AB44   (MM 개별종목 + 소계/합계)
+    idx  = DashBoard!AF5:AL44  (지수 정보)
+값은 리더가 읽는 GRID_ORIGIN(B2) 기준 그리드에서 잘라 쓰므로, 구역이 늘어도
+COM 읽기는 그대로 1회다.
+
+실행:
+    python build_layout.py
+    python build_layout.py --panes "main=B5:AB44,idx=AF5:AL44"
+    python build_layout.py --panes "B5:AB44,AF5:AL44"      # 이름 생략 → p1,p2
+    python build_layout.py --show                          # 저장된 틀 요약
+
+엑셀 서식을 바꿨을 때만 다시 돌리면 된다.
+"""
+
+import os
+import sys
+import json
+import time
+import datetime
+
+import pythoncom
+import pywintypes
+import win32com.client
+
+from common import BASE_DIR, BOOK_NAME
+
+_COM_BUSY = {-2147418111, -2147417846}
+
+DEFAULT_SHEET = "DashBoard"
+DEFAULT_OUT   = "layout_ssf.json"
+
+# reader_ssf 가 통째로 읽는 범위. 각 구역은 이 안의 부분집합이라
+# 값은 이 그리드에서 잘라 쓴다 — 구역이 늘어도 COM 읽기는 그대로 1회.
+GRID_ORIGIN = "B2"
+
+# 화면을 이루는 구역들 (왼쪽부터 순서대로 나란히 배치)
+DEFAULT_PANES = [
+    ("main", "B5:AB44"),    # MM 개별종목 + 소계/합계
+    ("idx",  "AF5:AL44"),   # 지수 정보
+]
+
+BUSY_RETRIES  = 8
+BUSY_WAIT_SEC = 1.0
+
+# Excel 상수
+_XL_NONE_COLORINDEX = -4142          # 채우기 없음
+_ALIGN  = {-4152: "right", -4131: "left", -4108: "center", 1: "general"}
+# 세로 정렬 — 셀 안에 줄바꿈이 있는 헤더(예: 'Amount\n(Mil KRW)')는
+# 아래 맞춤인 경우가 많아, 이걸 안 가져오면 화면에서 위로 붙어 보인다.
+_VALIGN = {-4107: "bottom", -4108: "middle", -4160: "top"}
+
+
+def _rty(fn):
+    for i in range(BUSY_RETRIES):
+        try:
+            return fn()
+        except pywintypes.com_error as e:
+            if (e.args[0] if e.args else 0) not in _COM_BUSY or i == BUSY_RETRIES - 1:
+                raise
+            time.sleep(BUSY_WAIT_SEC)
+
+
+def _get_sheet(sheet):
+    try:
+        xl = _rty(lambda: win32com.client.GetActiveObject("Excel.Application"))
+    except pywintypes.com_error as e:
+        if (e.args[0] if e.args else 0) == -2147221021:
+            raise RuntimeError("Excel 이 실행되어 있지 않습니다") from None
+        raise
+    for i in range(1, _rty(lambda: xl.Workbooks.Count) + 1):
+        wb = _rty(lambda i=i: xl.Workbooks.Item(i))
+        if BOOK_NAME.lower() in str(_rty(lambda: wb.Name)).lower():
+            return _rty(lambda: wb.Sheets(sheet))
+    raise RuntimeError(f"'{BOOK_NAME}' 이(가) Excel 에 열려있지 않습니다")
+
+
+def _col_num(letters):
+    """'B' → 2, 'AL' → 38"""
+    n = 0
+    for ch in letters.upper():
+        n = n * 26 + (ord(ch) - 64)
+    return n
+
+
+def _split_addr(addr):
+    """'B5:AB44' → (row1, col1, row2, col2) 1-based"""
+    import re as _re
+    m = _re.match(r"^\$?([A-Za-z]+)\$?(\d+):\$?([A-Za-z]+)\$?(\d+)$", addr.strip())
+    if not m:
+        raise ValueError(f"범위 형식이 이상합니다: {addr!r}")
+    return (int(m.group(2)), _col_num(m.group(1)),
+            int(m.group(4)), _col_num(m.group(3)))
+
+
+def _color(v):
+    """Excel COM BGR int → CSS #rrggbb."""
+    try:
+        c = int(v)
+        if c < 0:
+            return ""
+        r = c & 0xFF
+        g = (c >> 8) & 0xFF
+        b = (c >> 16) & 0xFF
+        return f"#{r:02x}{g:02x}{b:02x}"
+    except Exception:                          # noqa: BLE001
+        return ""
+
+
+# ── 조건부 서식 ─────────────────────────────────────────────────────────────
+#  화면의 빨강/파랑 그라디언트·노란 강조는 **조건부 서식**이라 정적 서식과 다르다.
+#    · cell.Interior.Color        → 정적 채우기만. 조건부 색은 안 잡힌다(#ffffff).
+#    · cell.DisplayFormat.…       → 실제 칠해진 색이 나오지만 1.0 ms/셀(1548셀=1.5초)
+#      게다가 **값이 바뀌면 색도 바뀌므로** 한 번 뜬 틀에 박아둘 수 없다.
+#  그래서 색 자체가 아니라 **규칙**을 떠 둔다. 색은 화면이 값으로 계산한다.
+_FC_COLORSCALE = 3     # xlColorScale
+_FC_CELLVALUE  = 1     # xlCellValue
+_FC_EXPRESSION = 2     # xlExpression
+_FC_DATABAR    = 4     # xlDatabar
+
+# ColorScaleCriteria.Type
+_CS_MIN, _CS_MAX, _CS_NUM, _CS_PCT, _CS_FORMULA, _CS_PERCENTILE = 1, 2, 0, 3, 4, 5
+
+# xlFormatConditionOperator
+_FC_OP = {1: "between", 2: "notBetween", 3: "equal", 4: "notEqual",
+          5: "greater", 6: "less", 7: "greaterEqual", 8: "lessEqual"}
+
+
+def _read_conditions(ws, r1, c1, r2, c2, verbose=False):
+    """구역 범위에 걸린 조건부 서식 규칙을 뽑는다. 좌표는 구역 기준 0-based 로 환산."""
+    out = []
+    try:
+        area = _rty(lambda: ws.Range(ws.Cells(r1, c1), ws.Cells(r2, c2)))
+        fcs = _rty(lambda: area.FormatConditions)
+        n = int(_rty(lambda: fcs.Count))
+    except Exception:                          # noqa: BLE001
+        return out
+    for i in range(1, n + 1):
+        try:
+            f = _rty(lambda i=i: fcs.Item(i))
+            t = int(_rty(lambda: f.Type))
+        except Exception:                      # noqa: BLE001
+            continue
+        rule = {"type": t}
+        try:                                    # 적용 범위 → 구역 기준 사각형들
+            ap = _rty(lambda: f.AppliesTo)
+            boxes = []
+            for k in range(1, int(_rty(lambda: ap.Areas.Count)) + 1):
+                a = _rty(lambda k=k: ap.Areas.Item(k))
+                ar1 = int(_rty(lambda: a.Row)); ac1 = int(_rty(lambda: a.Column))
+                ar2 = ar1 + int(_rty(lambda: a.Rows.Count)) - 1
+                ac2 = ac1 + int(_rty(lambda: a.Columns.Count)) - 1
+                boxes.append([ar1 - r1, ac1 - c1, ar2 - r1, ac2 - c1])
+            rule["areas"] = boxes
+        except Exception:                      # noqa: BLE001
+            rule["areas"] = [[0, 0, r2 - r1, c2 - c1]]
+
+        if t == _FC_COLORSCALE:
+            try:
+                cc = _rty(lambda: f.ColorScaleCriteria)
+                stops = []
+                for k in range(1, int(_rty(lambda: cc.Count)) + 1):
+                    c = _rty(lambda k=k: cc.Item(k))
+                    try:
+                        val = _rty(lambda: c.Value)
+                    except Exception:          # noqa: BLE001
+                        val = None
+                    stops.append({"t": int(_rty(lambda: c.Type)),
+                                  "v": (float(val) if isinstance(val, (int, float)) else val),
+                                  "c": _color(_rty(lambda: c.FormatColor.Color))})
+                rule["stops"] = stops
+            except Exception:                  # noqa: BLE001
+                continue
+        elif t in (_FC_CELLVALUE, _FC_EXPRESSION):
+            try:
+                if t == _FC_CELLVALUE:
+                    rule["op"] = _FC_OP.get(int(_rty(lambda: f.Operator)), "")
+                for key, attr in (("f1", "Formula1"), ("f2", "Formula2")):
+                    try:
+                        v = _rty(lambda attr=attr: getattr(f, attr))
+                        if v not in (None, ""):
+                            rule[key] = str(v)
+                    except Exception:          # noqa: BLE001
+                        pass
+                css = []
+                try:
+                    bg = _color(_rty(lambda: f.Interior.Color))
+                    if bg:
+                        css.append(f"background:{bg}")
+                except Exception:              # noqa: BLE001
+                    pass
+                try:
+                    fg = _color(_rty(lambda: f.Font.Color))
+                    if fg and fg != "#000000":
+                        css.append(f"color:{fg}")
+                except Exception:              # noqa: BLE001
+                    pass
+                try:
+                    if _rty(lambda: f.Font.Bold):
+                        css.append("font-weight:bold")
+                except Exception:              # noqa: BLE001
+                    pass
+                rule["css"] = "; ".join(css)
+            except Exception:                  # noqa: BLE001
+                continue
+        else:
+            rule["unsupported"] = True         # 데이터막대·아이콘셋 등은 아직 미재현
+        out.append(rule)
+    if verbose and out:
+        kinds = {}
+        for r in out:
+            k = ("색조" if r["type"] == _FC_COLORSCALE else
+                 "셀값" if r["type"] == _FC_CELLVALUE else
+                 "수식" if r["type"] == _FC_EXPRESSION else f"기타({r['type']})")
+            kinds[k] = kinds.get(k, 0) + 1
+        print("   조건부서식: " + ", ".join(f"{k} {v}개" for k, v in kinds.items()))
+    return out
+
+
+def _build_pane(area, nrow, ncol, style_id, verbose=False):
+    """한 구역의 셀 서식을 훑어 [행][열] 메타 배열을 만든다."""
+    cells = []
+    for r in range(1, nrow + 1):
+        row = []
+        for c in range(1, ncol + 1):
+            cell = _rty(lambda r=r, c=c: area.Cells(r, c))
+            css = []
+            try:
+                if _rty(lambda: cell.Interior.ColorIndex) != _XL_NONE_COLORINDEX:
+                    bg = _color(_rty(lambda: cell.Interior.Color))
+                    if bg and bg.lower() != "#ffffff":
+                        css.append(f"background:{bg}")
+            except Exception:                  # noqa: BLE001
+                pass
+            try:
+                fg = _color(_rty(lambda: cell.Font.Color))
+                if fg and fg.lower() != "#000000":
+                    css.append(f"color:{fg}")
+            except Exception:                  # noqa: BLE001
+                pass
+            try:
+                if _rty(lambda: cell.Font.Bold):
+                    css.append("font-weight:bold")
+            except Exception:                  # noqa: BLE001
+                pass
+            try:
+                al = _ALIGN.get(_rty(lambda: cell.HorizontalAlignment), "")
+                if al and al != "general":
+                    css.append(f"text-align:{al}")
+            except Exception:                  # noqa: BLE001
+                pass
+            try:
+                va = _VALIGN.get(_rty(lambda: cell.VerticalAlignment), "")
+                if va and va != "bottom":      # 표의 기본값이 bottom 이라 생략
+                    css.append(f"vertical-align:{va}")
+            except Exception:                  # noqa: BLE001
+                pass
+
+            # 병합 — 슬레이브 셀은 렌더링에서 건너뛴다
+            cs = rs = 1
+            skip = False
+            try:
+                if _rty(lambda: cell.MergeCells):
+                    ma = _rty(lambda: cell.MergeArea)
+                    m  = _rty(lambda: ma.Cells(1, 1))
+                    if (_rty(lambda: cell.Row) == _rty(lambda: m.Row)
+                            and _rty(lambda: cell.Column) == _rty(lambda: m.Column)):
+                        cs = int(_rty(lambda: ma.Columns.Count))
+                        rs = int(_rty(lambda: ma.Rows.Count))
+                    else:
+                        skip = True
+            except Exception:                  # noqa: BLE001
+                pass
+
+            item = {"s": style_id("; ".join(css))}
+            if cs != 1:
+                item["cs"] = cs
+            if rs != 1:
+                item["rs"] = rs
+            if skip:
+                item["skip"] = 1
+            try:
+                nf = str(_rty(lambda: cell.NumberFormat) or "")
+                if nf and nf not in ("General", "@", "G/표준"):
+                    item["nf"] = nf
+            except Exception:                  # noqa: BLE001
+                pass
+            row.append(item)
+        cells.append(row)
+        if verbose and r % 10 == 0:
+            print(f"   .. {r}/{nrow}행")
+    return cells
+
+
+def build(sheet=DEFAULT_SHEET, panes=None, out=DEFAULT_OUT, verbose=True):
+    """구역들의 틀을 떠서 JSON 하나로 저장. 저장 경로 반환.
+
+    구역은 화면에 **왼쪽부터 나란히** 배치된다.
+    값은 리더가 읽는 GRID_ORIGIN 기준 그리드에서 잘라 쓰므로,
+    각 구역의 (row_off, col_off) 를 함께 적어 둔다 — 추가 COM 읽기가 없다."""
+    panes = panes if panes is not None else DEFAULT_PANES
+    ws = _get_sheet(sheet)
+
+    o_row, o_col = _split_addr(GRID_ORIGIN + ":" + GRID_ORIGIN)[:2]
+    palette, pidx = [], {}
+
+    def style_id(css):
+        if not css:
+            return -1
+        if css not in pidx:
+            pidx[css] = len(palette)
+            palette.append(css)
+        return pidx[css]
+
+    t0 = time.time()
+    out_panes = []
+    for name, rng in panes:
+        r1, c1, r2, c2 = _split_addr(rng)
+        nrow, ncol = r2 - r1 + 1, c2 - c1 + 1
+        if verbose:
+            print(f"[layout] {name}: {sheet}!{rng} = {nrow}행 x {ncol}열 "
+                  f"({nrow*ncol}셀) 읽는 중...")
+        area = _rty(lambda rng=rng: ws.Range(rng))
+        cells = _build_pane(area, nrow, ncol, style_id, verbose)
+        conds = _read_conditions(ws, r1, c1, r2, c2, verbose)
+        text  = _rty(lambda: area.Value)
+        text  = [[("" if v is None else str(v)) for v in rw] for rw in text]
+        out_panes.append({
+            "name": name, "range": rng,
+            "rows": nrow, "cols": ncol,
+            "row_off": r1 - o_row,          # 원본 그리드에서 잘라낼 위치
+            "col_off": c1 - o_col,
+            "cells": cells, "text": text,
+            "conds": conds,                 # 조건부 서식 규칙(색은 화면이 값으로 계산)
+        })
+
+    data = {
+        "built_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "book":  BOOK_NAME,
+        "sheet": sheet,
+        "origin": GRID_ORIGIN,
+        "palette": palette,                  # 구역들이 공유
+        "panes": out_panes,
+    }
+    path = out if os.path.isabs(out) else os.path.join(BASE_DIR, out)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
+    if verbose:
+        size = os.path.getsize(path) / 1024
+        print(f"[layout] 저장: {path}  ({size:.0f} KB, 구역 {len(out_panes)}개, "
+              f"스타일 {len(palette)}종, {time.time()-t0:.1f}초)")
+    return path
+
+
+
+def load(out=DEFAULT_OUT):
+    """저장된 틀을 읽어 dict 반환. 없으면 None."""
+    path = out if os.path.isabs(out) else os.path.join(BASE_DIR, out)
+    if not os.path.exists(path):
+        return None
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def show(out=DEFAULT_OUT):
+    d = load(out)
+    if not d:
+        print(f"[layout] 저장된 틀이 없습니다: {out}")
+        return 1
+    print(f"[layout] {d['sheet']}  기준 {d['origin']}  만든 시각 {d['built_at']}")
+    print(f"         스타일 {len(d['palette'])}종, 구역 {len(d['panes'])}개")
+    for pn in d["panes"]:
+        merged = sum(1 for rw in pn["cells"] for c in rw
+                     if c.get("cs", 1) > 1 or c.get("rs", 1) > 1)
+        fmts = sum(1 for rw in pn["cells"] for c in rw if c.get("nf"))
+        print()
+        print(f"  [{pn['name']}] {pn['range']}  {pn['rows']}행 x {pn['cols']}열"
+              f"  (그리드 오프셋 r{pn['row_off']} c{pn['col_off']})")
+        print(f"        병합 {merged}칸 · 표시형식 {fmts}칸")
+        print(f"        첫 행: {[x[:12] for x in pn['text'][0][:8]]} ...")
+    return 0
+
+
+def main(argv):
+    sheet, out = DEFAULT_SHEET, DEFAULT_OUT
+    panes = None
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--sheet" and i + 1 < len(argv):
+            i += 1; sheet = argv[i]
+        elif a == "--panes" and i + 1 < len(argv):
+            # --panes "main=B5:AB44,idx=AF5:AL44"  (이름 생략 시 p1,p2…)
+            i += 1
+            panes = []
+            for k, item in enumerate(argv[i].split(","), 1):
+                item = item.strip()
+                if "=" in item:
+                    nm, rg = item.split("=", 1)
+                else:
+                    nm, rg = f"p{k}", item
+                panes.append((nm.strip(), rg.strip()))
+        elif a == "--out" and i + 1 < len(argv):
+            i += 1; out = argv[i]
+        i += 1
+
+    if "--show" in argv:
+        return show(out)
+
+    pythoncom.CoInitialize()
+    try:
+        build(sheet=sheet, panes=panes, out=out)
+    except Exception as e:                     # noqa: BLE001
+        print(f"[layout] 실패: {e}")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

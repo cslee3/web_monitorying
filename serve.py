@@ -169,6 +169,45 @@ def api_ssf_stream():
     return _sse_response(reader_ssf.monitor)
 
 
+# ── SSF MM NEW — 엑셀에서 뜬 '틀' + 원본 값 ────────────────────────────────
+#  기존 화면은 파이썬이 컬럼·서식을 정해 내려주지만, 이쪽은 반대다.
+#  엑셀 서식이 곧 화면 구조이고(build_layout.py 로 뜬 layout_ssf.json),
+#  리더는 가공하지 않은 원본 그리드만 준다. 틀은 다시 뜨기 전까지 그대로 쓴다.
+
+@app.route("/api/ssf/layout")
+def api_ssf_layout():
+    import build_layout
+    d = build_layout.load()
+    if d is None:
+        return jsonify({"error": "틀이 없습니다. build_layout.py 를 먼저 실행하세요"}), 404
+    return jsonify(d)
+
+
+@app.route("/api/ssf/raw")
+def api_ssf_raw():
+    """가공 전 B2:AL44 원본 값. 틀과 [행][열] 인덱스가 1:1 대응."""
+    grid = reader_ssf.monitor.get_raw_grid()
+    if grid is None:
+        return jsonify({"error": "not ready"}), 503
+    import datetime as _dt
+
+    def _cell(v):
+        if v is None:
+            return ""
+        if isinstance(v, _dt.datetime):
+            return v.strftime("%Y-%m-%d %H:%M:%S")
+        if isinstance(v, bool):
+            return str(v)
+        return v                      # 숫자는 숫자 그대로 — 서식은 화면이 틀대로 적용
+
+    return jsonify({
+        "rows":    len(grid),
+        "cols":    len(grid[0]) if grid else 0,
+        "values":  [[_cell(v) for v in row] for row in grid],
+        "updated": _dt.datetime.now().strftime("%H:%M:%S"),
+    })
+
+
 # ── SSO MM (Option_DashBoard 탭) ──────────────────────────────────────────
 
 @app.route("/api/sso")

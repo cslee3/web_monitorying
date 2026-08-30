@@ -21,9 +21,12 @@ VBA 와 다르게 한 점 (동작 결과는 같고, 깨지는 경우만 없앴�
   · 같은 기준일자가 이미 들어가 있으면 경고한다(중복 실행 방지). 강행하려면 --force.
 
 실행:
-    python copy_position.py            # 확인 후 붙여넣기
-    python copy_position.py --dry-run  # 무엇을 할지만 출력
-    python copy_position.py --force    # 같은 날짜가 있어도 강행
+    python copy_position.py               # 복사만
+    python copy_position.py --dry-run     # 무엇을 할지만 출력
+    python copy_position.py --force       # 같은 날짜가 있어도 강행
+    python copy_position.py --shutdown    # 일과종료 전체 (복사~프로그램 종료)
+    python copy_position.py --quit-excel  # Excel 만 저장·종료
+    python copy_position.py --kill-procs  # 외부 프로그램만 종료
 
 Excel COM 규칙은 reader_ssf.py 와 동일하게 지킨다(스레드면 CoInitialize,
 컬렉션은 인덱스 순회, 호출 거부 시 재시도).
@@ -55,6 +58,7 @@ BUSY_WAIT_SEC = 1.0
 #    ① Copy Position (Position → T-1_Position)
 #    ② 모니터 정지 (콘솔 't' 와 동일) — Excel COM 참조를 놓게 한다
 #    ③ 워크북 저장 후 Excel 종료
+#    ④ 외부 프로그램 종료 (HetsDde / HETS / LogReceiver)
 #  ②를 먼저 하는 이유: 리더가 시트를 붙잡고 있으면 Excel 이 완전히 안 닫힌다.
 #  저장은 반드시 한다 — ①에서 쓴 T-1_Position 이 저장 안 되면 복사가 헛일이 된다.
 SHUTDOWN_ENABLED  = True
@@ -64,6 +68,15 @@ SAVE_BEFORE_QUIT  = True       # False 로 두면 저장 없이 종료(복사분
 QUIT_EXCEL        = True       # False 면 복사·모니터정지까지만
 RELEASE_WAIT_SEC  = 5          # 모니터 정지 후 COM 참조가 풀리길 기다리는 시간
 MAX_TRIES_PER_DAY = 3          # 실패해도 하루 이 횟수까지만 시도(대화상자 폭주 방지)
+EXIT_AFTER_SHUTDOWN = False    # True 면 예약 실행 성공 후 serve.py 자신도 종료
+                               #  (기본 False — 살려둬야 다음 날 예약이 다시 돈다)
+EXIT_DELAY_SEC    = 3          # 로그가 기록될 시간을 주고 종료
+
+# ④ 함께 내릴 외부 프로그램. **Excel 을 닫은 뒤에** 종료한다 —
+#    HetsDde 가 Excel 에 DDE 를 물려주고 있어, 먼저 죽이면 Excel 쪽에 오류가 뜬다.
+#    순서대로 종료: DDE 공급 → 본체 → 로그 수신
+KILL_PROCESSES = ["HetsDde.exe", "HETS.exe", "LogReceiver.exe"]
+KILL_GRACE_SEC = 5             # 정상 종료를 기다리는 시간. 넘기면 강제 종료
 
 
 def _rty(fn):
@@ -165,6 +178,44 @@ def copy_position(dry_run=False, force=False, verbose=True):
     return cnt, f"{cnt}행 붙여넣기 완료"
 
 
+def kill_processes(names=None, verbose=True):
+    """지정한 프로그램들을 종료. (종료한 개수, 메시지) 반환.
+
+    먼저 정상 종료(terminate)를 요청하고 KILL_GRACE_SEC 를 기다린 뒤,
+    그래도 남아 있으면 강제 종료(kill)한다. 안 떠 있으면 조용히 넘어간다."""
+    import psutil
+    names = names if names is not None else KILL_PROCESSES
+    wanted = {n.lower() for n in names}
+    procs = []
+    for p in psutil.process_iter(["name"]):
+        try:
+            if (p.info["name"] or "").lower() in wanted:
+                procs.append(p)
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
+    if not procs:
+        return 0, "종료할 프로그램 없음"
+
+    found = ", ".join(sorted({p.info["name"] for p in procs}))
+    for p in procs:
+        try:
+            p.terminate()
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            pass
+    gone, alive = psutil.wait_procs(procs, timeout=KILL_GRACE_SEC)
+    forced = 0
+    for p in alive:                       # 정상 종료를 안 받으면 강제로
+        try:
+            p.kill()
+            forced += 1
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            pass
+    msg = f"{len(procs)}개 종료 ({found})" + (f", 강제 {forced}개" if forced else "")
+    if verbose:
+        print(f"[kill] {msg}")
+    return len(procs), msg
+
+
 # ── 일과 종료 루틴 ──────────────────────────────────────────────────────────
 def shutdown(pause_monitors=None, dry_run=False, force=False, verbose=True, log=None):
     """① Copy Position → ② 모니터 정지 → ③ 저장 후 Excel 종료.
@@ -237,10 +288,20 @@ def shutdown(pause_monitors=None, dry_run=False, force=False, verbose=True, log=
         ok = False
         steps.append(f"③ 저장/종료 실패 — {e}")
         say(steps[-1])
+        return ok, steps                        # Excel 이 안 닫혔으면 나머지도 건드리지 않는다
+
+    # ④ 외부 프로그램 종료 — Excel 을 닫은 뒤에 해야 DDE 오류가 안 난다
+    if KILL_PROCESSES:
+        try:
+            _, kmsg = kill_processes(verbose=False)
+            steps.append(f"④ {kmsg}")
+        except Exception as e:                 # noqa: BLE001
+            steps.append(f"④ 프로그램 종료 실패 — {e}")
+        say(steps[-1])
     return ok, steps
 
 
-def scheduler(pause_monitors=None, log=None, interval=30):
+def scheduler(pause_monitors=None, log=None, interval=30, on_success=None):
     """매일 SHUTDOWN_TIME 에 shutdown() 을 실행. serve.py 가 스레드로 띄운다.
 
     ⚠ 실패해도 **하루 MAX_TRIES_PER_DAY 회까지만** 시도한다.
@@ -256,7 +317,8 @@ def scheduler(pause_monitors=None, log=None, interval=30):
         log.warning(f"일과종료 예약 {SHUTDOWN_TIME[0]:02d}:{SHUTDOWN_TIME[1]:02d} "
                     f"({'평일만' if SHUTDOWN_WEEKDAYS_ONLY else '매일'}, "
                     f"{'사용' if SHUTDOWN_ENABLED else '미사용'}, "
-                    f"최대 {MAX_TRIES_PER_DAY}회)")
+                    f"최대 {MAX_TRIES_PER_DAY}회, "
+                    f"서버종료 {'함' if EXIT_AFTER_SHUTDOWN else '안함'})")
     while True:
         try:
             now = datetime.datetime.now()
@@ -269,6 +331,13 @@ def scheduler(pause_monitors=None, log=None, interval=30):
                 ok, steps = shutdown(pause_monitors=pause_monitors, verbose=False, log=log)
                 if ok:
                     done_date = now.date()
+                    # 일과가 끝났으니 서버 프로세스도 내린다. **성공했을 때만** —
+                    # 실패한 채로 닫으면 무엇이 잘못됐는지 볼 수 없다.
+                    if EXIT_AFTER_SHUTDOWN and on_success is not None:
+                        if log:
+                            log.warning(f"일과종료: 서버 프로세스 종료 ({EXIT_DELAY_SEC}초 후)")
+                        time.sleep(EXIT_DELAY_SEC)
+                        on_success()
                 elif tries >= MAX_TRIES_PER_DAY:
                     done_date = now.date()          # 오늘은 그만 — 사람이 처리할 몫
                     if log:
@@ -376,6 +445,17 @@ def main(argv):
         ok, steps = shutdown(dry_run=dry, force=force)
         print("[shutdown] " + ("완료" if ok else "실패"))
         return 0 if ok else 1
+
+    # 외부 프로그램만 종료
+    if "--kill-procs" in argv:
+        if dry:
+            import psutil
+            live = sorted({p.info["name"] for p in psutil.process_iter(["name"])
+                           if (p.info["name"] or "").lower() in {n.lower() for n in KILL_PROCESSES}})
+            print(f"[kill] dry-run — 대상 {KILL_PROCESSES}, 실행중: {live or '없음'}")
+            return 0
+        kill_processes()
+        return 0
 
     # Excel 종료만
     if "--quit-excel" in argv:

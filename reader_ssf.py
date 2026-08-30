@@ -323,7 +323,9 @@ class DashboardMonitor:
         threading.Thread(target=self._dump_scheduler, daemon=True).start()
         self._read_ok        = False  # 마지막 Excel 읽기 성공 여부
         self._running        = False  # 기본값: 중지 (터미널에서 r 입력으로 시작)
-        self._wake           = threading.Event()  # resume() 시 sleep 즉시 해제
+        self._wake           = threading.Event()   # resume() 시 sleep 즉시 해제
+        self._raw_lock       = threading.Lock()
+        self._raw_grid       = None   # B2:AL44 원본 값 (틀 기반 화면용)
         self._db_err_ts      = 0.0   # 마지막 DB 에러 로그 시각 (스팸 방지)
         self._db_ok          = False  # DB 연결 성공 여부 (status 표시용, 네트워크 I/O 없이 읽음)
 
@@ -351,6 +353,11 @@ class DashboardMonitor:
         with self._clients_lock:
             try: self._clients.remove(q)
             except ValueError: pass
+
+    def get_raw_grid(self):
+        """가공 전 B2:AL44 원본 그리드. 틀(layout_ssf.json)과 인덱스가 1:1 대응."""
+        with self._raw_lock:
+            return self._raw_grid
 
     def get_full(self):
         with self._full_lock:
@@ -672,6 +679,11 @@ class DashboardMonitor:
     def _read_full(self, ws):
         # B2:AL44 단일 COM 호출 — 헤더·MM·IDX 전 영역 커버
         bulk = ws.Range("B2:AL44").Value
+
+        # 틀 기반 화면(ssf_mm_NEW)용 — 가공 전 원본 그리드를 그대로 보관한다.
+        # build_layout.py 가 뜬 틀과 같은 범위라 [행][열] 인덱스가 그대로 맞는다.
+        with self._raw_lock:
+            self._raw_grid = bulk
 
         # 실시간 셀(장중 갱신) — bulk[행-2][열-2] (B2=bulk[0][0])
         def _cell(r, c):
