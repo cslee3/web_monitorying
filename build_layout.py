@@ -97,9 +97,37 @@ _LS_STYLE = {1: "solid", -4115: "dashed", -4118: "dotted", -4119: "double",
 # Weight: 1=가는(hairline) 2=얇은(thin) -4138=중간(medium) 4=굵은(thick)
 _LS_WIDTH = {1: "1px", 2: "1px", -4138: "2px", 4: "3px"}
 
-# 글꼴 크기는 절대 pt 가 아니라 **시트 기본 글꼴 대비 비율**로 넣는다.
-# 엑셀은 맑은 고딕 10pt, 화면은 Segoe UI 11.9px 라 pt 를 그대로 쓰면 다 깨진다.
+# 글꼴 크기는 절대 pt 가 아니라 **기준 글꼴 대비 비율**로 넣는다.
+# 엑셀은 맑은 고딕 9pt, 화면은 Segoe UI 11.9px 라 pt 를 그대로 쓰면 다 깨진다.
 BASE_FONT_PX = 11.9
+
+# 기준 글꼴을 A1 에서 가져오면 안 된다. Option_DashBoard 는 A1 만 11pt 이고
+# 표는 전부 9pt 라, 화면 글씨가 통째로 11.9×9/11 = 9.7px 로 쪼그라들었다.
+# 그래서 **구역 안에서 제일 많이 쓰인 글꼴**을 기준으로 삼는다.
+FONT_SAMPLE = 6            # 구역당 표본 격자 (6x6 = 최대 36칸)
+
+
+def _survey_font(ws, panes):
+    """(글꼴이름, 크기). 구역들을 성기게 훑어 최빈값을 고른다."""
+    from collections import Counter
+    names, sizes = Counter(), Counter()
+    for _, rng in panes:
+        r1, c1, r2, c2 = _split_addr(rng)
+        if r2 == 0:                            # 'B11:X*' — 아직 안 정해진 범위
+            r2 = r1
+        rstep = max(1, (r2 - r1 + 1) // FONT_SAMPLE)
+        cstep = max(1, (c2 - c1 + 1) // FONT_SAMPLE)
+        for r in range(r1, r2 + 1, rstep):
+            for c in range(c1, c2 + 1, cstep):
+                try:
+                    f = _rty(lambda r=r, c=c: ws.Cells(r, c).Font)
+                    names[str(_rty(lambda: f.Name))] += 1
+                    sizes[float(_rty(lambda: f.Size))] += 1
+                except Exception:              # noqa: BLE001
+                    pass
+    name = names.most_common(1)[0][0] if names else ""
+    size = sizes.most_common(1)[0][0] if sizes else 9.0
+    return name, size
 
 
 def _pt2px(pt):
@@ -617,13 +645,6 @@ def build(sheet=DEFAULT_SHEET, panes=None, out=DEFAULT_OUT,
     ws, wb, xl = _get_sheet(sheet)
     grid_show, grid_color = _gridline(wb, xl)
 
-    # 시트 기본 글꼴 — 셀마다 이것과 다를 때만 글꼴/크기를 적는다
-    try:
-        std_font = str(_rty(lambda: ws.Cells(1, 1).Font.Name) or "")
-        std_size = float(_rty(lambda: ws.Cells(1, 1).Font.Size) or 10.0)
-    except Exception:                          # noqa: BLE001
-        std_font, std_size = "", 10.0
-
     o_row, o_col = _split_addr(origin + ":" + origin)[:2]
     palette, pidx = [], {}
 
@@ -636,10 +657,22 @@ def build(sheet=DEFAULT_SHEET, panes=None, out=DEFAULT_OUT,
         return pidx[css]
 
     t0 = time.time()
+    # '*' 범위를 먼저 확정한다 — 글꼴 표본도 이 범위 안에서 떠야 한다
+    with EXCEL_LOCK:
+        panes = [(nm, _resolve_range(ws, rg, verbose)) for nm, rg in panes]
+
+    # 기준 글꼴 — 셀마다 이것과 다를 때만 글꼴/크기를 적는다.
+    # A1 이 아니라 구역들의 최빈 글꼴이다 (위 _survey_font 주석 참고)
+    try:
+        with EXCEL_LOCK:
+            std_font, std_size = _survey_font(ws, panes)
+    except Exception:                          # noqa: BLE001
+        std_font, std_size = "", 9.0
+    if verbose:
+        print(f"[layout] 기준 글꼴 {std_font} {std_size}pt (= 화면 {BASE_FONT_PX}px)")
+
     out_panes = []
     for name, rng in panes:
-        with EXCEL_LOCK:
-            rng = _resolve_range(ws, rng, verbose)
         r1, c1, r2, c2 = _split_addr(rng)
         nrow, ncol = r2 - r1 + 1, c2 - c1 + 1
         if verbose:

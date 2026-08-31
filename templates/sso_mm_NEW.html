@@ -55,8 +55,6 @@
     padding: 0 !important; border-left-width: 0 !important; border-right-width: 0 !important;
     font-size: 0 !important; overflow: hidden;
   }
-  /* 값이 방금 바뀐 칸을 잠깐 표시 */
-  table.grid td.flash { background: #fff6c2 !important; transition: background 0.6s; }
 
   /* ── 종목 버튼 바 (기존 SSO MM 과 같은 모양) ───────────────────────
      고른 종목의 행 구간만 남기고 나머지를 접는다. 기존 화면처럼 별도
@@ -438,7 +436,7 @@ function buildGrid(lay) {
       cellEl[+td.dataset.r][+td.dataset.c] = td;
     });
     div.querySelectorAll("tr").forEach(tr => { rowEl[+tr.dataset.r] = tr; });
-    panes.push({ def: pn, cellEl, prevVal, curVal, valCss, rowEl });
+    panes.push({ def: pn, el: div, cellEl, prevVal, curVal, valCss, rowEl });
   });
 
   // 테두리가 없는 자리에 깔리는 격자 = 엑셀 눈금선. 엑셀에서 끄면 화면도 끈다.
@@ -479,8 +477,6 @@ function applyValues(d) {
         // 맞춤은 틀이 이미 정해서 내려준다(build_layout 이 값 종류로 확정).
         P.valCss[r][c] = f.c ? "; color:" + f.c : "";
         td.style.cssText = (td.dataset.base || "") + P.valCss[r][c];
-        td.classList.add("flash");
-        setTimeout(() => td.classList.remove("flash"), 600);
       }
     }
     // 색조는 구역 전체 값의 최소/최대에 따라 달라지므로, 한 칸만 바뀌어도
@@ -496,8 +492,18 @@ function applyValues(d) {
 
 /* ── 종목 선택 ───────────────────────────────────────────────────────────
    버튼은 **마스터 표**의 종목에서 만들고, 누르면 **종목 덩어리**에서 그 종목의
-   행 구간만 남긴다. 같은 버튼을 다시 누르면 전체로 돌아간다.        */
+   행 구간만 남긴다. 기본은 접힌 상태 — 기존 SSO MM 의 상세 패널이 닫힌 채로
+   시작하던 것과 같다. 같은 버튼을 다시 누르면 다시 닫힌다.          */
 let selectedCode = null;
+
+/* 종목코드 정규화 — 엑셀이 코드를 텍스트로 주면 "010950", 숫자로 주면 10950
+   으로 온다. 앞자리 0 이 날아가면 DIM 목록과 안 맞으므로 6자리로 채운다. */
+function normCode(v) {
+  if (typeof v === "number" && Number.isInteger(v) && v >= 0 && v < 1000000) {
+    return String(v).padStart(6, "0");
+  }
+  return String(v ?? "").trim();
+}
 
 /* 종목별 행 구간. B·C 가 둘 다 채워진 행이 그 종목의 시작이다
    (reader_sso._parse_detail 의 판정과 같다). 다음 시작 전까지가 한 덩어리. */
@@ -505,7 +511,7 @@ function stockBlocks(P) {
   const out = {};
   let cur = null;
   for (let r = 1; r < P.def.rows; r++) {                 // 0행은 헤더
-    const b = String(P.curVal[r][0] ?? "").trim();
+    const b = normCode(P.curVal[r][0]);
     const c = String(P.curVal[r][1] ?? "").trim();
     if (b && c) { cur = b; out[cur] = [r, r]; }
     else if (cur && P.curVal[r].some(v => v !== "" && v !== null && v !== undefined)) {
@@ -522,7 +528,7 @@ function buildStockButtons() {
 
   const items = [];
   for (let r = 1; r < M.def.rows; r++) {                 // 0행은 헤더
-    const code = String(M.curVal[r][0] ?? "").trim();
+    const code = normCode(M.curVal[r][0]);
     const name = String(M.curVal[r][1] ?? "").trim() || code;
     if (code) items.push([code, name]);
   }
@@ -541,13 +547,13 @@ function buildStockButtons() {
   }
   const hint = document.createElement("span");
   hint.className   = "hint";
-  hint.textContent = "같은 버튼을 다시 누르면 전체";
+  hint.textContent = "종목을 고르면 그 종목만 · 다시 누르면 닫힘";
   bar.appendChild(hint);
   bar.style.display = "flex";
 }
 
 function selectStock(code) {
-  selectedCode = (selectedCode === code) ? null : code;   // 재클릭 → 전체로
+  selectedCode = (selectedCode === code) ? null : code;   // 재클릭 → 닫기
   document.querySelectorAll(".stock-btn").forEach(b =>
     b.classList.toggle("active", b.dataset.code === selectedCode));
   applyStockFilter();
@@ -556,7 +562,13 @@ function selectStock(code) {
 function applyStockFilter() {
   const P = panes.find(p => p.def.name === "detail");
   if (!P) return;
-  const sel = selectedCode ? stockBlocks(P)[selectedCode] : null;
+
+  // 아무것도 안 골랐으면 덩어리를 통째로 접는다. 종목이 8개라 다 펼치면
+  // 150행이 깔려 마스터 표가 화면 밖으로 밀린다.
+  if (!selectedCode) { P.el.style.display = "none"; return; }
+  P.el.style.display = "";
+
+  const sel = stockBlocks(P)[selectedCode];
   for (let r = 0; r < P.def.rows; r++) {
     const tr = P.rowEl[r];
     if (!tr || tr.dataset.xlhidden === "1") continue;     // 엑셀에서 숨긴 행은 그대로

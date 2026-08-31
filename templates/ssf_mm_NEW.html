@@ -21,6 +21,11 @@
               background: #eef2f6; border-bottom: 1px solid #d0d8e0; flex-wrap: wrap; flex-shrink: 0; }
   .info-bar .item { font-size: 11px; }
   .info-bar .frame-note { margin-left: auto; color: #7a8a99; }
+  .info-bar button {
+    font-size: 11px; padding: 2px 10px; cursor: pointer;
+    border: 1px solid #999; border-radius: 3px; background: #fff; color: #333;
+  }
+  .info-bar button.active { background: #202123; color: #fff; border-color: #202123; }
   .info-bar .item b { font-weight: bold; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: #ccc;
          display: inline-block; margin-right: 6px; }
@@ -54,8 +59,6 @@
     padding: 0 !important; border-left-width: 0 !important; border-right-width: 0 !important;
     font-size: 0 !important; overflow: hidden;
   }
-  /* 값이 방금 바뀐 칸을 잠깐 표시 */
-  table.grid td.flash { background: #fff6c2 !important; transition: background 0.6s; }
 </style>
 </head>
 <body>
@@ -79,6 +82,9 @@
   <div class="item">Delta Alert: <b id="hU3">-</b></div>
   <div class="item">Excel Updated: <b id="hV3">-</b></div>
   <div class="updated">Updated: <span id="hUpdated">-</span></div>
+  <button id="filterBtn"  onclick="toggleFilter(1)">DIM 필터</button>
+  <button id="filterBtn2" onclick="toggleFilter(2)">DIM 필터 2</button>
+  <button id="soundBtn"   onclick="toggleSound()" style="color:#e67e22">🔔 소리 ON</button>
   <div class="item frame-note">틀 <b id="hFrame">-</b> · <b id="hBuilt">-</b></div>
 </div>
 
@@ -356,9 +362,10 @@ function buildGrid(lay) {
              + (style ? ` style="${style}"` : "") + `></td>`;
       }
       const h = rowhide[r] ? 0 : rowh[r];
-      const rst = rowhide[r] ? ' style="display:none"'
+      // 엑셀에서 숨긴 행은 표시해 둔다 — DIM 필터가 이 행을 되살리면 안 된다
+      const rst = rowhide[r] ? ' data-xlhidden="1" style="display:none"'
                              : (h != null ? ` style="height:${h}px"` : "");
-      rows.push(`<tr${rst}>${tds}</tr>`);
+      rows.push(`<tr data-r="${r}"${rst}>${tds}</tr>`);
     }
     const div = document.createElement("div");
     div.className = "pane";
@@ -368,14 +375,15 @@ function buildGrid(lay) {
     host.appendChild(div);
 
     // [행][열] → td 색인. 값 갱신 때 DOM 을 다시 훑지 않으려고 미리 잡아둔다.
-    const cellEl = [], prevVal = [], curVal = [], valCss = [];
+    const cellEl = [], prevVal = [], curVal = [], valCss = [], rowEl = [];
     for (let r = 0; r < pn.rows; r++) {
-      cellEl.push([]); prevVal.push([]); curVal.push([]); valCss.push([]);
+      cellEl.push([]); prevVal.push([]); curVal.push([]); valCss.push([]); rowEl.push(null);
     }
     div.querySelectorAll("td").forEach(td => {
       cellEl[+td.dataset.r][+td.dataset.c] = td;
     });
-    panes.push({ def: pn, cellEl, prevVal, curVal, valCss });
+    div.querySelectorAll("tr").forEach(tr => { rowEl[+tr.dataset.r] = tr; });
+    panes.push({ def: pn, el: div, cellEl, prevVal, curVal, valCss, rowEl });
   });
 
   // 테두리가 없는 자리에 깔리는 격자 = 엑셀 눈금선. 엑셀에서 끄면 화면도 끈다.
@@ -416,8 +424,6 @@ function applyValues(d) {
         // 맞춤은 틀이 이미 정해서 내려준다(build_layout 이 값 종류로 확정).
         P.valCss[r][c] = f.c ? "; color:" + f.c : "";
         td.style.cssText = (td.dataset.base || "") + P.valCss[r][c];
-        td.classList.add("flash");
-        setTimeout(() => td.classList.remove("flash"), 600);
       }
     }
     // 색조는 구역 전체 값의 최소/최대에 따라 달라지므로, 한 칸만 바뀌어도
@@ -426,6 +432,7 @@ function applyValues(d) {
     if (changed) { resetStyles(P); applyConds(P, (r, c) => P.curVal[r][c]); }
   }
   fillInfoBar(vals);
+  applyFilter();
   document.getElementById("hUpdated").textContent = d.updated || "";
   document.getElementById("liveDot").className = "dot live";
 }
@@ -457,6 +464,177 @@ function fillInfoBar(vals) {
     el.textContent = t || "-";
   }
 }
+
+/* ── DIM 필터 1 대상 종목 **및 표시 순서** ────────────────────────────────
+   여기 적은 순서가 곧 화면 순서다(엑셀 행 순서와 무관).
+   종목을 바꾸거나 순서를 바꾸려면 **이 배열만** 고치면 된다.
+   필터를 끄면 원래 엑셀 순서로 되돌아간다.  (기존 SSF MM 과 같은 목록)  */
+const DIM1_ORDER = [
+  "326030", // 1  SK바이오팜
+  "010950", // 2  S-Oil
+  "011780", // 3  금호석유화학
+  "073240", // 4  금호타이어
+  "298020", // 5  효성티앤씨
+  "086280", // 6  현대글로비스
+  "010130", // 7  고려아연
+  "017800", // 8  현대엘리베이터
+  "222080", // 9  SFA넥셀 (구 씨아이에스)
+  "108490", // 10 로보티즈
+  "003230", // 11 삼양식품
+  "010060", // 12 OCI홀딩스
+  "001800", // 13 오리온홀딩스
+  "009970", // 14 영원무역홀딩스
+  "022100", // 15 포스코DX
+  "033780", // 16 KT&G
+  "011200", // 17 HMM
+  "000810", // 18 삼성화재
+];
+const DIM_STOCKS = new Set(DIM1_ORDER);                        // 소속 판정용
+const DIM1_RANK  = new Map(DIM1_ORDER.map((c, i) => [c, i]));  // 정렬 순위
+
+let filterMode = 0;   // 0=전체, 1=DIM만, 2=비DIM만
+
+function toggleFilter(mode) {
+  filterMode = (filterMode === mode) ? 0 : mode;
+  document.getElementById("filterBtn").classList.toggle("active", filterMode === 1);
+  document.getElementById("filterBtn2").classList.toggle("active", filterMode === 2);
+  applyFilter();
+}
+
+/* 종목 행인지 — 첫 칸이 6자리 코드면 종목, 아니면 구분행·소계·합계행이다.
+   기존 화면의 sep-row/total-row 판정을 틀 화면에서 값으로 대신한다. */
+/* 종목코드 정규화 — 엑셀이 코드를 텍스트로 주면 "010950", 숫자로 주면 10950
+   으로 온다. 앞자리 0 이 날아가면 DIM 목록과 안 맞으므로 6자리로 채운다. */
+function normCode(v) {
+  if (typeof v === "number" && Number.isInteger(v) && v >= 0 && v < 1000000) {
+    return String(v).padStart(6, "0");
+  }
+  return String(v ?? "").trim();
+}
+
+function stockCodeOf(P, r) {
+  const s = normCode(P.curVal[r] && P.curVal[r][0]);
+  return /^\d{6}$/.test(s) ? s : "";
+}
+
+/* DIM1 필터일 때만 DIM1_ORDER 순서로 행을 재배치한다(그 외에는 엑셀 순서).
+   행을 옮겨도 셀 참조(P.cellEl)는 인덱스로 잡아 두었으므로 실시간 반영과
+   조건부 서식 좌표에 지장이 없다. */
+function reorderRows(P) {
+  const tbody = P.el.querySelector("tbody");
+  if (!tbody) return;
+  const rank = tr => {
+    const r = Number(tr.dataset.r);
+    if (r === 0) return -1;                         // 헤더행은 늘 맨 위
+    if (filterMode !== 1) return r;                 // 원래 엑셀 순서
+    const k = DIM1_RANK.get(stockCodeOf(P, r));
+    // DIM1 밖(구분행·합계행 포함)은 뒤로 — 어차피 필터 중엔 숨겨진다
+    return k === undefined ? DIM1_ORDER.length + r : k;
+  };
+  const rows   = Array.from(tbody.children);
+  const sorted = rows.slice().sort((a, b) => rank(a) - rank(b));
+  if (sorted.every((tr, i) => tr === rows[i])) return;   // 그대로면 DOM 손대지 않음
+  const frag = document.createDocumentFragment();
+  sorted.forEach(tr => frag.appendChild(tr));
+  tbody.appendChild(frag);
+}
+
+function applyFilter() {
+  const P = panes.find(p => p.def.name === "main");
+  const I = panes.find(p => p.def.name === "idx");
+  if (!P) return;
+
+  // DIM 필터 중에는 오른쪽 지수 구역을 접어 폭을 줄인다 (기존 화면과 같음)
+  if (I) I.el.style.display = filterMode === 0 ? "" : "none";
+
+  reorderRows(P);
+
+  for (let r = 0; r < P.def.rows; r++) {
+    const tr = P.rowEl[r];
+    if (!tr || tr.dataset.xlhidden === "1") continue;   // 엑셀에서 숨긴 행은 그대로
+    if (filterMode === 0 || r === 0) { tr.style.display = ""; continue; }
+
+    const code = stockCodeOf(P, r);
+    if (!code) { tr.style.display = "none"; continue;   // 구분행·소계·합계
+    }
+    const name = String(P.curVal[r][1] ?? "").trim();
+    // DIM 필터 2: SK하이닉스·삼성전자 주식선물(각 2종) 제외
+    const dim2Exclude = filterMode === 2 &&
+                        (name.includes("하이닉스") || name.includes("삼성전자"));
+    const show = !dim2Exclude &&
+                 (filterMode === 1 ? DIM_STOCKS.has(code) : !DIM_STOCKS.has(code));
+    tr.style.display = show ? "" : "none";
+  }
+}
+
+/* ── Delta 소리 알림 ─────────────────────────────────────────────────────
+   지수 구역의 Delta 절대값이 임계를 넘으면 삐 소리. 기존 SSF MM 과 같은 규칙.
+   지수 구역은 섹션이 여러 개고 섹션마다 열 구성이 달라, 헤더행에서 'Delta'
+   열 위치를 찾아 그 아래부터 그 열을 본다.                              */
+const DELTA_ALERT_TH = 100;                          // 절대값 임계
+const DELTA_ALERT_EXCLUDE = new Set(["코스닥150"]);   // 소리 제외 종목(공백무시)
+let _soundOn = true, _wasDeltaAlert = false, _lastBeep = 0;   // 디폴트 ON
+
+function beep() {
+  try {
+    const ctx = beep._c || (beep._c = new (window.AudioContext || window.webkitAudioContext)());
+    if (ctx.state === "suspended") ctx.resume();
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = "sine"; o.frequency.value = 880;
+    o.connect(g); g.connect(ctx.destination);
+    g.gain.setValueAtTime(0.25, ctx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+    o.start(); o.stop(ctx.currentTime + 0.35);
+  } catch (e) {}
+}
+
+function toggleSound() {
+  _soundOn = !_soundOn;
+  const b = document.getElementById("soundBtn");
+  if (b) {
+    b.textContent = _soundOn ? "🔔 소리 ON" : "🔔 소리 OFF";
+    b.style.color = _soundOn ? "#e67e22" : "";
+  }
+  if (_soundOn) beep();   // 켤 때 오디오 활성화(브라우저 autoplay 해제) + 테스트음
+}
+
+function checkDeltaAlert() {
+  if (!_soundOn) { _wasDeltaAlert = false; return; }
+  const P = panes.find(p => p.def.name === "idx");
+  if (!P) return;
+
+  let hit = false, dcol = -1;
+  for (let r = 0; r < P.def.rows && !hit; r++) {
+    for (let c = 0; c < P.def.cols; c++) {              // 헤더행이면 열 위치 갱신
+      if (String(P.curVal[r][c] ?? "").trim() === "Delta") dcol = c;
+    }
+    if (dcol < 0) continue;
+    const name = String(P.curVal[r][1] ?? "").replace(/\s/g, "");
+    if (DELTA_ALERT_EXCLUDE.has(name)) continue;
+    const v = P.curVal[r][dcol];
+    if (typeof v !== "number") continue;
+    if (v <= -2146000000 && v >= -2147500000) continue;  // Excel 오류값(CVErr)
+    if (Math.abs(v) > DELTA_ALERT_TH) hit = true;
+  }
+  const now = Date.now();
+  // 넘는 순간 한 번, 계속 넘어 있으면 1분마다
+  if (hit && (!_wasDeltaAlert || now - _lastBeep > 60000)) { _lastBeep = now; beep(); }
+  _wasDeltaAlert = hit;
+}
+setInterval(checkDeltaAlert, 2000);
+
+// 디폴트 ON 이라도 브라우저 autoplay 정책상 첫 사용자 상호작용 전엔 소리가 막힌다.
+// 최초 클릭/키 입력 시 AudioContext 활성화(한 번만).
+function _unlockAudio() {
+  try {
+    const ctx = beep._c || (beep._c = new (window.AudioContext || window.webkitAudioContext)());
+    if (ctx.state === "suspended") ctx.resume();
+  } catch (e) {}
+  window.removeEventListener("pointerdown", _unlockAudio);
+  window.removeEventListener("keydown", _unlockAudio);
+}
+window.addEventListener("pointerdown", _unlockAudio);
+window.addEventListener("keydown", _unlockAudio);
 
 function fail(msg) {
   const st = document.getElementById("status");
