@@ -32,6 +32,12 @@
   #status.err { color: #c0392b; }
 
   .grid-wrap { overflow: auto; flex: 1; min-height: 0; padding: 4px; }
+  /* 마스터 표 + 월물 표를 한 줄에 나란히 (기존 SSO MM 의 .sum-row 와 같은 배치) */
+  /* 창이 좁으면 월물 표가 아래로 내려간다 (기존 .sum-row 와 같은 동작).
+     안 그러면 잘려서 안 보인다. */
+  .top-row { display: flex; flex-direction: row; align-items: flex-start;
+             gap: 14px; flex-wrap: wrap; }
+
   /* 구역(pane) 배치는 틀이 정한다 — row=나란히, column=위아래로 */
   .panes { display: flex; flex-direction: row; align-items: flex-start; gap: 12px; }
   .panes.column { flex-direction: column; align-items: flex-start; gap: 10px; }
@@ -49,6 +55,10 @@
     white-space: pre;
     vertical-align: bottom;      /* 엑셀 표 헤더 기본. 다른 값은 틀에서 덮어씀 */
   }
+
+  /* 커서 올린 행 전체를 노랗게 (기존 화면과 같은 #fffde7).
+     틀과 조건부 서식이 배경을 **인라인**으로 넣으므로 !important 라야 이긴다. */
+  table.grid tr:hover td { background: #fffde7 !important; }
   /* 엑셀에서 숨긴 열 — 자리(인덱스)는 남기고 폭만 없앤다.
      행/열을 아예 빼버리면 조건부 서식의 좌표가 어긋난다. */
   table.grid td.hidecol {
@@ -78,7 +88,7 @@
      이 표만은 틀에서 나오지 않는다. 엑셀 어느 범위에도 없고, 파이썬이
      Position 시트를 만기별로 집계해 만든 값이기 때문이다(reader_sso).
      상단 도표의 Delta 가 만기를 무시하고 합산되는 문제 때문에 생겼다. */
-  #monthSection { margin: 0 0 8px 2px; }
+  #monthSection { flex: none; margin: 0; }
   #monthSection .hdr { display: flex; align-items: center; gap: 6px; margin: 0 0 3px 0; }
   #monthSection .hdr .ttl { font-size: 11px; font-weight: bold; color: #15315c; }
   #monthSection .hdr .exp { font-size: 10px; color: #777; }
@@ -422,10 +432,20 @@ function buildGrid(lay) {
     div.innerHTML = `<table class="grid"><colgroup>${cg}</colgroup>`
                   + `<tbody>${rows.join("")}</tbody></table>`
                   + `<div class="cap">${pn.name} · ${pn.range}</div>`;
-    if (pn.name === "detail") {                 // 종목 버튼은 덩어리 바로 위에
-      host.appendChild(document.getElementById("btnBar"));
+    if (pn.name === "master") {
+      // 마스터 표 오른쪽에 월물 표를 붙인다. appendChild 가 원래 자리에서
+      // 옮겨오므로 따로 떼어낼 필요가 없다.
+      const row = document.createElement("div");
+      row.className = "top-row";
+      row.appendChild(div);
+      row.appendChild(document.getElementById("monthSection"));
+      host.appendChild(row);
+    } else {
+      if (pn.name === "detail") {               // 종목 버튼은 덩어리 바로 위에
+        host.appendChild(document.getElementById("btnBar"));
+      }
+      host.appendChild(div);
     }
-    host.appendChild(div);
 
     // [행][열] → td 색인. 값 갱신 때 DOM 을 다시 훑지 않으려고 미리 잡아둔다.
     const cellEl = [], prevVal = [], curVal = [], valCss = [], rowEl = [];

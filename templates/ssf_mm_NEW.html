@@ -53,6 +53,10 @@
     white-space: pre;
     vertical-align: bottom;      /* 엑셀 표 헤더 기본. 다른 값은 틀에서 덮어씀 */
   }
+
+  /* 커서 올린 행 전체를 노랗게 (기존 화면과 같은 #fffde7).
+     틀과 조건부 서식이 배경을 **인라인**으로 넣으므로 !important 라야 이긴다. */
+  table.grid tr:hover td { background: #fffde7 !important; }
   /* 엑셀에서 숨긴 열 — 자리(인덱스)는 남기고 폭만 없앤다.
      행/열을 아예 빼버리면 조건부 서식의 좌표가 어긋난다. */
   table.grid td.hidecol {

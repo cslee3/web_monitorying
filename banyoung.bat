@@ -23,6 +23,7 @@ copy /Y "db_manager.py"     "%DEST%" > nul
 copy /Y "db_initializer.py" "%DEST%" > nul
 copy /Y "export_html.py"    "%DEST%" > nul
 copy /Y "copy_position.py"  "%DEST%" > nul
+copy /Y "build_layout.py"   "%DEST%" > nul
 copy /Y "view_log.bat"      "%DEST%" > nul
 copy /Y "chart.umd.js"      "%DEST%" > nul
 
