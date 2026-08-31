@@ -411,7 +411,8 @@ def _build_pane(area, nrow, ncol, style_id, std_font, std_size, verbose=False):
     cells = []
     for r in range(1, nrow + 1):
         row = []
-        # 한 행씩 잡았다 놓는다. 통째로 잡으면 리더가 30초 동안 시세를 못 읽는다.
+        # 모니터를 세우고 돌리는 게 원칙이지만(serve.py 'y' 가 강제한다),
+        # 켜진 채로 돌더라도 서로 호출을 밀어내지 않게 한 행씩 잡았다 놓는다.
         with EXCEL_LOCK:
             for c in range(1, ncol + 1):
                 cell = _rty(lambda r=r, c=c: area.Cells(r, c))
