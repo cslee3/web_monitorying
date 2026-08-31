@@ -35,7 +35,7 @@
   /* 구역(pane)들을 왼쪽부터 나란히 */
   .panes { display: flex; flex-direction: row; align-items: flex-start; gap: 12px; }
   .pane  { flex: none; }
-  .pane .cap { font-size: 10px; color: #777; margin: 0 0 2px 2px; }
+  .pane .cap { font-size: 10px; color: #777; margin: 2px 0 0 2px; }
   /* 너비를 틀(엑셀 열 너비)이 정하므로 fixed. auto 면 내용이 열을 밀어낸다. */
   table.grid { border-collapse: collapse; table-layout: fixed; }
   table.grid td {
@@ -277,8 +277,7 @@ function resetStyles(P) {
     for (let c = 0; c < P.def.cols; c++) {
       const td = P.cellEl[r] && P.cellEl[r][c];
       if (!td) continue;
-      const col = P.fmtCol[r][c];
-      td.style.cssText = (td.dataset.base || "") + (col ? "; color:" + col : "");
+      td.style.cssText = (td.dataset.base || "") + (P.valCss[r][c] || "");
     }
   }
 }
@@ -359,20 +358,20 @@ function buildGrid(lay) {
     }
     const div = document.createElement("div");
     div.className = "pane";
-    div.innerHTML = `<div class="cap">${pn.name} · ${pn.range}</div>`
-                  + `<table class="grid"><colgroup>${cg}</colgroup>`
-                  + `<tbody>${rows.join("")}</tbody></table>`;
+    div.innerHTML = `<table class="grid"><colgroup>${cg}</colgroup>`
+                  + `<tbody>${rows.join("")}</tbody></table>`
+                  + `<div class="cap">${pn.name} · ${pn.range}</div>`;
     host.appendChild(div);
 
     // [행][열] → td 색인. 값 갱신 때 DOM 을 다시 훑지 않으려고 미리 잡아둔다.
-    const cellEl = [], prevVal = [], curVal = [], fmtCol = [];
+    const cellEl = [], prevVal = [], curVal = [], valCss = [];
     for (let r = 0; r < pn.rows; r++) {
-      cellEl.push([]); prevVal.push([]); curVal.push([]); fmtCol.push([]);
+      cellEl.push([]); prevVal.push([]); curVal.push([]); valCss.push([]);
     }
     div.querySelectorAll("td").forEach(td => {
       cellEl[+td.dataset.r][+td.dataset.c] = td;
     });
-    panes.push({ def: pn, cellEl, prevVal, curVal, fmtCol });
+    panes.push({ def: pn, cellEl, prevVal, curVal, valCss });
   });
 
   // 테두리가 없는 자리에 깔리는 격자 = 엑셀 눈금선. 엑셀에서 끄면 화면도 끈다.
@@ -409,7 +408,10 @@ function applyValues(d) {
         const m = (pn.cells[r] || [])[c] || {};
         const f = fmtCell(raw, m.nf);
         td.textContent = f.t;
-        P.fmtCol[r][c] = f.c;            // 표시형식이 지정한 글자색([빨강] 등)
+        // 값에 따라 정해지는 서식 — 표시형식이 지정한 글자색([빨강]/[파랑])
+        // 맞춤은 틀이 이미 정해서 내려준다(build_layout 이 값 종류로 확정).
+        P.valCss[r][c] = f.c ? "; color:" + f.c : "";
+        td.style.cssText = (td.dataset.base || "") + P.valCss[r][c];
         td.classList.add("flash");
         setTimeout(() => td.classList.remove("flash"), 600);
       }

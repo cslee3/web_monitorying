@@ -35,7 +35,7 @@ import pythoncom
 import pywintypes
 import win32com.client
 
-from common import BASE_DIR, BOOK_NAME, EXCEL_LOCK
+from common import BASE_DIR, BOOK_NAME, EXCEL_LOCK, _is_xl_error
 
 _COM_BUSY = {-2147418111, -2147417846}
 
@@ -57,8 +57,11 @@ BUSY_WAIT_SEC = 1.0
 
 # Excel 상수
 _XL_NONE_COLORINDEX = -4142          # 채우기 없음
-_ALIGN  = {-4152: "right", -4131: "left", -4108: "center", 1: "general",
-           -4130: "justify", 5: "left", 7: "center"}   # fill=left, centerAcross=center
+# 가로 맞춤. xlGeneral(1)만 값에 따라 달라지므로 여기 없다 — _cell_css 가 따로 표시한다.
+_XL_GENERAL = 1
+_ALIGN  = {-4152: "right", -4131: "left", -4108: "center",
+           -4130: "justify", -4117: "justify",       # justify / distributed
+           5: "left", 7: "center"}                   # fill=left, centerAcross=center
 # 세로 정렬 — 셀 안에 줄바꿈이 있는 헤더(예: 'Amount\n(Mil KRW)')는
 # 아래 맞춤인 경우가 많아, 이걸 안 가져오면 화면에서 위로 붙어 보인다.
 _VALIGN = {-4107: "bottom", -4108: "middle", -4160: "top", -4130: "middle"}
@@ -286,8 +289,13 @@ def _read_conditions(ws, r1, c1, r2, c2, verbose=False):
 
 
 def _cell_css(cell, std_font, std_size):
-    """셀 하나의 서식을 CSS 조각 목록으로. 엑셀에서 읽을 수 있는 건 다 읽는다."""
+    """셀 하나의 서식을 (CSS 조각 목록, General정렬여부) 로.
+
+    엑셀 **General 맞춤**은 고정값이 아니라 값 종류로 정해진다(숫자=오른쪽,
+    문자=왼쪽). CSS 로 못 박으므로 'General 이다'만 표시하고 화면이 정하게 한다.
+    이걸 버리면 숫자가 전부 왼쪽으로 붙는다."""
     css = []
+    general = False
 
     # ── 채우기 ──────────────────────────────────────────────────────────
     try:
@@ -340,9 +348,13 @@ def _cell_css(cell, std_font, std_size):
 
     # ── 맞춤 ────────────────────────────────────────────────────────────
     try:
-        al = _ALIGN.get(_rty(lambda: cell.HorizontalAlignment), "")
-        if al and al != "general":
-            css.append(f"text-align:{al}")
+        h  = int(_rty(lambda: cell.HorizontalAlignment))
+        if h == _XL_GENERAL:
+            general = True                     # 값 종류에 따라 화면이 정한다
+        else:
+            al = _ALIGN.get(h, "")
+            if al:
+                css.append(f"text-align:{al}")
     except Exception:                          # noqa: BLE001
         pass
     try:
@@ -403,12 +415,53 @@ def _cell_css(cell, std_font, std_size):
         except Exception:                      # noqa: BLE001
             pass
 
-    return css
+    return css, general
 
 
-def _build_pane(area, nrow, ncol, style_id, std_font, std_size, verbose=False):
-    """한 구역의 셀 서식을 훑어 [행][열] 메타 배열을 만든다."""
-    cells = []
+# 엑셀 General 맞춤은 **값 종류**가 정한다 — 숫자·날짜는 오른쪽, 문자는 왼쪽,
+# 오류값은 가운데. CSS 로는 표현할 수 없으니 틀을 뜨는 지금 값을 보고 확정한다.
+# 이걸 버리면 숫자가 전부 왼쪽으로 붙는다.
+def _general_align(v, nf):
+    """'' 을 돌려주면 판단 보류 — 그 열의 다른 칸을 보고 정한다."""
+    if nf and nf not in ("General", "@", "G/표준"):
+        return "right"                         # 숫자 서식이 걸린 칸 = 숫자 칸
+    if isinstance(v, bool):
+        return "center"
+    if isinstance(v, datetime.datetime):
+        return "right"
+    if isinstance(v, (int, float)):
+        return "center" if _is_xl_error(v) else "right"
+    if v is None or v == "":
+        return ""                              # 비어 있으면 열 다수결에 맡긴다
+    return "left"
+
+
+def _fill_general(cells, nrow, ncol):
+    """비어서 판단 못 한 칸을 **같은 열의 다수결**로 채운다.
+
+    장 시작 전처럼 값이 비어 있을 때 틀을 뜨면 숫자 칸도 '' 이 된다.
+    열 단위로 보면 그 열이 숫자 열인지 문자 열인지는 거의 항상 드러난다."""
+    for c in range(ncol):
+        votes = {}
+        for r in range(nrow):
+            a = cells[r][c][2]
+            if a:
+                votes[a] = votes.get(a, 0) + 1
+        if not votes:
+            continue
+        win = max(votes.items(), key=lambda kv: kv[1])[0]
+        for r in range(nrow):
+            if cells[r][c][2] == "":
+                cells[r][c][2] = win
+
+
+def _build_pane(area, vals, nrow, ncol, style_id, std_font, std_size, verbose=False):
+    """한 구역의 셀 서식을 훑어 [행][열] 메타 배열을 만든다.
+
+    General 맞춤은 값을 봐야 정해지므로 **두 번에 나눠** 만든다.
+      ① 셀마다 CSS 조각과 맞춤 후보를 모은다
+      ② 열 다수결로 빈 칸을 채우고, 그제서야 팔레트에 넣는다"""
+    grid = []
     for r in range(1, nrow + 1):
         row = []
         # 모니터를 세우고 돌리는 게 원칙이지만(serve.py 'y' 가 강제한다),
@@ -416,7 +469,7 @@ def _build_pane(area, nrow, ncol, style_id, std_font, std_size, verbose=False):
         with EXCEL_LOCK:
             for c in range(1, ncol + 1):
                 cell = _rty(lambda r=r, c=c: area.Cells(r, c))
-                css  = _cell_css(cell, std_font, std_size)
+                css, general = _cell_css(cell, std_font, std_size)
 
                 # 병합 — 슬레이브 셀은 렌더링에서 건너뛴다
                 cs = rs = 1
@@ -434,7 +487,7 @@ def _build_pane(area, nrow, ncol, style_id, std_font, std_size, verbose=False):
                 except Exception:              # noqa: BLE001
                     pass
 
-                item = {"s": style_id("; ".join(css))}
+                item = {}
                 if cs != 1:
                     item["cs"] = cs
                 if rs != 1:
@@ -446,11 +499,25 @@ def _build_pane(area, nrow, ncol, style_id, std_font, std_size, verbose=False):
                     if nf and nf not in ("General", "@", "G/표준"):
                         item["nf"] = nf
                 except Exception:              # noqa: BLE001
-                    pass
-                row.append(item)
-        cells.append(row)
+                    nf = ""
+                v = vals[r - 1][c - 1] if vals else None
+                row.append([css, item, (_general_align(v, nf) if general else None)])
+        grid.append(row)
         if verbose and r % 10 == 0:
             print(f"   .. {r}/{nrow}행")
+
+    _fill_general(grid, nrow, ncol)
+
+    cells = []
+    for r in range(nrow):
+        out = []
+        for c in range(ncol):
+            css, item, ga = grid[r][c]
+            if ga:                              # General 이었던 칸 — 여기서 확정
+                css = css + [f"text-align:{ga}"]
+            item["s"] = style_id("; ".join(css))
+            out.append(item)
+        cells.append(out)
     return cells
 
 
@@ -520,16 +587,17 @@ def build(sheet=DEFAULT_SHEET, panes=None, out=DEFAULT_OUT, verbose=True):
             print(f"[layout] {name}: {sheet}!{rng} = {nrow}행 x {ncol}열 "
                   f"({nrow*ncol}셀) 읽는 중...")
         area = _rty(lambda rng=rng: ws.Range(rng))
-        cells = _build_pane(area, nrow, ncol, style_id,
+        # 값을 먼저 읽는다 — General 맞춤이 값 종류로 정해지기 때문
+        with EXCEL_LOCK:
+            vals = _rty(lambda: area.Value)
+        cells = _build_pane(area, vals, nrow, ncol, style_id,
                             std_font, std_size, verbose)
         with EXCEL_LOCK:
             colw, colhide, rowh, rowhide = _pane_metrics(
                 ws, r1, c1, r2, c2, verbose)
         with EXCEL_LOCK:
             conds = _read_conditions(ws, r1, c1, r2, c2, verbose)
-        with EXCEL_LOCK:
-            text = _rty(lambda: area.Value)
-        text = [[("" if v is None else str(v)) for v in rw] for rw in text]
+        text = [[("" if v is None else str(v)) for v in rw] for rw in vals]
         out_panes.append({
             "name": name, "range": rng,
             "rows": nrow, "cols": ncol,
@@ -588,7 +656,16 @@ def show(out=DEFAULT_OUT):
         print()
         print(f"  [{pn['name']}] {pn['range']}  {pn['rows']}행 x {pn['cols']}열"
               f"  (그리드 오프셋 r{pn['row_off']} c{pn['col_off']})")
+        al = {}
+        for rw in pn["cells"]:
+            for c in rw:
+                css = d["palette"][c["s"]] if c["s"] >= 0 else ""
+                k = next((x.split(":")[1] for x in css.split("; ")
+                          if x.startswith("text-align")), "없음")
+                al[k] = al.get(k, 0) + 1
         print(f"        병합 {merged}칸 · 표시형식 {fmts}칸")
+        print("        맞춤: " + ", ".join(f"{k} {v}칸" for k, v in
+                                          sorted(al.items(), key=lambda kv: -kv[1])))
         print(f"        첫 행: {[x[:12] for x in pn['text'][0][:8]]} ...")
     return 0
 
