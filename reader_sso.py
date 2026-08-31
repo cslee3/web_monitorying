@@ -344,10 +344,11 @@ class SsoMonitor:
     def _read_full(self, ws, with_detail=True):
         # 원본 그리드를 한 번 읽어 두고 마스터 표는 여기서 잘라 쓴다.
         # (B3:M9 를 따로 읽던 것을 합쳤다 — COM 왕복이 하나 준다)
-        raw = ws.Range(RAW_RANGE).Value
+        #  ※ 이름을 raw 로 두면 아래 셀 루프의 raw 에 덮여 사라진다. grid 로 쓴다.
+        grid = ws.Range(RAW_RANGE).Value
         with self._raw_lock:
-            self._raw_grid = raw
-        all_vals = [row[:12] for row in raw[1:8]]       # B3:M9 (raw 는 B2 부터)
+            self._raw_grid = grid
+        all_vals = [row[:12] for row in grid[1:8]]      # B3:M9 (grid 는 B2 부터)
 
         # ColorScale 컬럼별 min/max 사전 계산
         cs_vals = {cidx: [] for cidx in COLORSCALE_CIDX}
@@ -379,7 +380,7 @@ class SsoMonitor:
             "num_cidx": list(NUM_CIDX),
             "rows":     rows,
             "updated":  datetime.datetime.now().strftime("%H:%M:%S"),
-            "detail":   self._parse_detail(raw[9:]) if with_detail else None,
+            "detail":   self._parse_detail(grid[9:]) if with_detail else None,
             "months":   self._read_month_tables(ws, all_vals) if with_detail else None,
         }
         return result
