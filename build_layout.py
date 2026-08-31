@@ -10,17 +10,20 @@ build_layout.py — 엑셀에서 화면 '틀'을 떠서 JSON 으로 저장한다
     · **값**은 지금처럼 리더가 0.05초마다 일괄로 읽어 틀에 채운다
   한 번 만든 틀은 다시 만들기 전까지 그대로 쓴다(서버를 재시작해도 유지).
 
-화면은 **구역(pane) 여러 개를 왼쪽부터 나란히** 배치한다. 기본값:
-    main = DashBoard!B5:AB44   (MM 개별종목 + 소계/합계)
-    idx  = DashBoard!AF5:AL44  (지수 정보)
-값은 리더가 읽는 GRID_ORIGIN(B2) 기준 그리드에서 잘라 쓰므로, 구역이 늘어도
-COM 읽기는 그대로 1회다.
+화면은 **구역(pane) 여러 개**로 이뤄진다. 나란히 놓을 수도(row) 위아래로
+쌓을 수도(column) 있다. 값은 리더가 읽는 origin 기준 그리드에서 잘라 쓰므로,
+구역이 늘어도 COM 읽기는 그대로 1회다.
+
+화면마다 프리셋이 있다(PRESETS). 첫 인자로 고른다.
+    ssf = DashBoard        B5:AB44 | AF5:AL44        (나란히)
+    sso = Option_DashBoard B2:M9   / B11:X*          (위아래, 행 자동)
 
 실행:
-    python build_layout.py
+    python build_layout.py                                 # ssf (기본)
+    python build_layout.py sso
+    python build_layout.py sso --show
     python build_layout.py --panes "main=B5:AB44,idx=AF5:AL44"
     python build_layout.py --panes "B5:AB44,AF5:AL44"      # 이름 생략 → p1,p2
-    python build_layout.py --show                          # 저장된 틀 요약
 
 엑셀 서식을 바꿨을 때만 다시 돌리면 된다.
 """
@@ -39,18 +42,35 @@ from common import BASE_DIR, BOOK_NAME, EXCEL_LOCK, _is_xl_error
 
 _COM_BUSY = {-2147418111, -2147417846}
 
-DEFAULT_SHEET = "DashBoard"
-DEFAULT_OUT   = "layout_ssf.json"
+# ── 화면 프리셋 ─────────────────────────────────────────────────────────
+#  origin = 리더가 통째로 읽는 그리드의 좌상단. 각 구역은 이 안의 부분집합이라
+#           값은 이 그리드에서 잘라 쓴다 — 구역이 늘어도 COM 읽기는 그대로 1회.
+#  dir    = 구역 배치. row=왼쪽부터 나란히, column=위에서 아래로 쌓기
+PRESETS = {
+    "ssf": {
+        "sheet":  "DashBoard",
+        "origin": "B2",
+        "out":    "layout_ssf.json",
+        "dir":    "row",                    # 개별종목 표 | 지수 표 나란히
+        "panes":  [("main", "B5:AB44"),     # MM 개별종목 + 소계/합계
+                   ("idx",  "AF5:AL44")],   # 지수 정보
+    },
+    "sso": {
+        "sheet":  "Option_DashBoard",
+        "origin": "B2",
+        "out":    "layout_sso.json",
+        "dir":    "column",                 # 마스터 표 위, 종목 덩어리 아래
+        # 종목 덩어리는 포지션에 따라 행 수가 바뀐다 → 끝 행을 '*' 로 자동 탐지
+        "panes":  [("master", "B2:M9"),     # 상단 마스터 도표 (2행이 헤더)
+                   ("detail", "B11:X*")],   # 종목별(소계/선물/옵션) 덩어리
+    },
+}
+DEFAULT_PRESET = "ssf"
 
-# reader_ssf 가 통째로 읽는 범위. 각 구역은 이 안의 부분집합이라
-# 값은 이 그리드에서 잘라 쓴다 — 구역이 늘어도 COM 읽기는 그대로 1회.
-GRID_ORIGIN = "B2"
-
-# 화면을 이루는 구역들 (왼쪽부터 순서대로 나란히 배치)
-DEFAULT_PANES = [
-    ("main", "B5:AB44"),    # MM 개별종목 + 소계/합계
-    ("idx",  "AF5:AL44"),   # 지수 정보
-]
+DEFAULT_SHEET = PRESETS[DEFAULT_PRESET]["sheet"]
+DEFAULT_OUT   = PRESETS[DEFAULT_PRESET]["out"]
+GRID_ORIGIN   = PRESETS[DEFAULT_PRESET]["origin"]
+DEFAULT_PANES = PRESETS[DEFAULT_PRESET]["panes"]
 
 BUSY_RETRIES  = 8
 BUSY_WAIT_SEC = 1.0
@@ -155,13 +175,49 @@ def _col_num(letters):
 
 
 def _split_addr(addr):
-    """'B5:AB44' → (row1, col1, row2, col2) 1-based"""
+    """'B5:AB44' → (row1, col1, row2, col2) 1-based.
+    끝 행이 '*' 면 0 을 돌려준다 — _resolve_range 가 실제 행 수를 채운다."""
     import re as _re
-    m = _re.match(r"^\$?([A-Za-z]+)\$?(\d+):\$?([A-Za-z]+)\$?(\d+)$", addr.strip())
+    m = _re.match(r"^\$?([A-Za-z]+)\$?(\d+):\$?([A-Za-z]+)\$?(\d+|\*)$", addr.strip())
     if not m:
         raise ValueError(f"범위 형식이 이상합니다: {addr!r}")
+    r2 = m.group(4)
     return (int(m.group(2)), _col_num(m.group(1)),
-            int(m.group(4)), _col_num(m.group(3)))
+            (0 if r2 == "*" else int(r2)), _col_num(m.group(3)))
+
+
+# 종목 덩어리처럼 **행 수가 유동적인** 구역이 있다. SSO 는 포지션에 따라 옵션
+# 행이 늘고 준다. 범위를 크게 잡으면 빈 행까지 훑느라 틀 뜨기가 몇 배로 길어지고,
+# 작게 잡으면 잘린다. 그래서 'B11:X*' 로 두면 여기서 실제 끝 행을 찾는다.
+AUTO_MAX_ROW = 1000        # 안전 상한 — 이보다 아래는 안 본다
+AUTO_MARGIN  = 3           # 여유 행 (장중에 한두 줄 늘어도 안 잘리게)
+
+
+def _resolve_range(ws, rng, verbose=False):
+    """'B11:X*' → 'B11:X58'. 별표가 없으면 그대로 돌려준다."""
+    if "*" not in rng:
+        return rng
+    r1, c1, _, c2 = _split_addr(rng)
+    probe = ws.Range(ws.Cells(r1, c1), ws.Cells(AUTO_MAX_ROW, c2))
+    vals = _rty(lambda: probe.Value)
+    last = 0
+    for i, row in enumerate(vals):
+        if any(v is not None and str(v).strip() != "" for v in row):
+            last = i + 1
+    r2 = min(AUTO_MAX_ROW, r1 + max(last, 1) - 1 + AUTO_MARGIN)
+    out = f"{_col_letters(c1)}{r1}:{_col_letters(c2)}{r2}"
+    if verbose:
+        print(f"   범위 자동: {rng} → {out} (값 있는 마지막 행 {r1 + last - 1})")
+    return out
+
+
+def _col_letters(n):
+    """2 → 'B', 38 → 'AL'"""
+    out = ""
+    while n:
+        n, r = divmod(n - 1, 26)
+        out = chr(65 + r) + out
+    return out
 
 
 def _color(v):
@@ -550,11 +606,12 @@ def _pane_metrics(ws, r1, c1, r2, c2, verbose=False):
     return colw, colhide, rowh, rowhide
 
 
-def build(sheet=DEFAULT_SHEET, panes=None, out=DEFAULT_OUT, verbose=True):
+def build(sheet=DEFAULT_SHEET, panes=None, out=DEFAULT_OUT,
+          origin=GRID_ORIGIN, direction="row", verbose=True):
     """구역들의 틀을 떠서 JSON 하나로 저장. 저장 경로 반환.
 
-    구역은 화면에 **왼쪽부터 나란히** 배치된다.
-    값은 리더가 읽는 GRID_ORIGIN 기준 그리드에서 잘라 쓰므로,
+    구역은 direction 대로 배치된다(row=나란히, column=위아래로).
+    값은 리더가 읽는 origin 기준 그리드에서 잘라 쓰므로,
     각 구역의 (row_off, col_off) 를 함께 적어 둔다 — 추가 COM 읽기가 없다."""
     panes = panes if panes is not None else DEFAULT_PANES
     ws, wb, xl = _get_sheet(sheet)
@@ -567,7 +624,7 @@ def build(sheet=DEFAULT_SHEET, panes=None, out=DEFAULT_OUT, verbose=True):
     except Exception:                          # noqa: BLE001
         std_font, std_size = "", 10.0
 
-    o_row, o_col = _split_addr(GRID_ORIGIN + ":" + GRID_ORIGIN)[:2]
+    o_row, o_col = _split_addr(origin + ":" + origin)[:2]
     palette, pidx = [], {}
 
     def style_id(css):
@@ -581,6 +638,8 @@ def build(sheet=DEFAULT_SHEET, panes=None, out=DEFAULT_OUT, verbose=True):
     t0 = time.time()
     out_panes = []
     for name, rng in panes:
+        with EXCEL_LOCK:
+            rng = _resolve_range(ws, rng, verbose)
         r1, c1, r2, c2 = _split_addr(rng)
         nrow, ncol = r2 - r1 + 1, c2 - c1 + 1
         if verbose:
@@ -613,7 +672,8 @@ def build(sheet=DEFAULT_SHEET, panes=None, out=DEFAULT_OUT, verbose=True):
         "built_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "book":  BOOK_NAME,
         "sheet": sheet,
-        "origin": GRID_ORIGIN,
+        "origin": origin,
+        "dir": direction,        # 구역 배치 방향
         "std_font": std_font, "std_size": std_size,
         # 테두리가 없는 자리에 깔 격자. 엑셀에서 눈금선을 끄면 화면도 꺼진다.
         "gridlines": grid_show, "gridline_color": grid_color,
@@ -631,6 +691,11 @@ def build(sheet=DEFAULT_SHEET, panes=None, out=DEFAULT_OUT, verbose=True):
 
 
 
+def out_for(preset):
+    """프리셋 이름 → 틀 파일 이름. 모르는 이름이면 그대로 파일명으로 본다."""
+    return PRESETS.get(preset, {}).get("out", preset)
+
+
 def load(out=DEFAULT_OUT):
     """저장된 틀을 읽어 dict 반환. 없으면 None."""
     path = out if os.path.isabs(out) else os.path.join(BASE_DIR, out)
@@ -645,7 +710,8 @@ def show(out=DEFAULT_OUT):
     if not d:
         print(f"[layout] 저장된 틀이 없습니다: {out}")
         return 1
-    print(f"[layout] {d['sheet']}  기준 {d['origin']}  만든 시각 {d['built_at']}")
+    print(f"[layout] {d['sheet']}  기준 {d['origin']}  배치 {d.get('dir', 'row')}"
+          f"  만든 시각 {d['built_at']}")
     print(f"         기본글꼴 {d.get('std_font')} {d.get('std_size')}pt · "
           f"눈금선 {'켬' if d.get('gridlines') else '끔'} {d.get('gridline_color')}")
     print(f"         스타일 {len(d['palette'])}종, 구역 {len(d['panes'])}개")
@@ -671,8 +737,15 @@ def show(out=DEFAULT_OUT):
 
 
 def main(argv):
-    sheet, out = DEFAULT_SHEET, DEFAULT_OUT
-    panes = None
+    # 첫 인자가 프리셋 이름이면 그걸 바탕으로 시작한다 (예: build_layout.py sso)
+    preset = DEFAULT_PRESET
+    if argv and argv[0] in PRESETS:
+        preset = argv[0]
+        argv = argv[1:]
+    cfg   = PRESETS[preset]
+    sheet, out   = cfg["sheet"], cfg["out"]
+    origin, direction = cfg["origin"], cfg["dir"]
+    panes = list(cfg["panes"])
     i = 0
     while i < len(argv):
         a = argv[i]
@@ -691,14 +764,20 @@ def main(argv):
                 panes.append((nm.strip(), rg.strip()))
         elif a == "--out" and i + 1 < len(argv):
             i += 1; out = argv[i]
+        elif a == "--origin" and i + 1 < len(argv):
+            i += 1; origin = argv[i]
+        elif a == "--dir" and i + 1 < len(argv):
+            i += 1; direction = argv[i]
         i += 1
 
     if "--show" in argv:
         return show(out)
 
+
     pythoncom.CoInitialize()
     try:
-        build(sheet=sheet, panes=panes, out=out)
+        build(sheet=sheet, panes=panes, out=out,
+              origin=origin, direction=direction)
     except Exception as e:                     # noqa: BLE001
         print(f"[layout] 실패: {e}")
         return 1

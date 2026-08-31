@@ -57,9 +57,10 @@ DASH_ONLY_IPS = [
 _LOCAL_IPS = {"127.0.0.1", "::1", "localhost"}
 
 # DASH(첫 탭) 권한에서 차단할 경로 — SSF MM / SSO MM 탭과 SSO 데이터
-_FULL_ONLY_PAGES = {"/ssf_mm.html", "/ssf_mm_NEW.html", "/sso_mm.html", "/dividend.html"}
+_FULL_ONLY_PAGES = {"/ssf_mm.html", "/ssf_mm_NEW.html",
+                    "/sso_mm.html", "/sso_mm_NEW.html", "/dividend.html"}
 _FULL_ONLY_PREFIXES = ("/api/sso", "/api/dividend", "/api/ssf/raw", "/api/ssf/layout",
-                       "/archive/ssf_mm", "/archive/sso_mm")
+                       "/archive/ssf_mm", "/archive/sso_mm")   # /api/sso 가 sso/raw·layout 도 덮는다
 
 
 def _ip_match(ip, entries):
@@ -134,7 +135,7 @@ def _sse_response(monitor):
 
 import re as _re
 _TAB_STRIP_RE = _re.compile(
-    r'[ \t]*<a class="tab"[^>]*id="tab(?:SSFN|SSF|SSO|DIV)"[^>]*>.*?</a>[ \t]*\n?')
+    r'[ \t]*<a class="tab"[^>]*id="tab(?:SSFN|SSON|SSF|SSO|DIV)"[^>]*>.*?</a>[ \t]*\n?')
 
 
 def _render_dashboard():
@@ -175,19 +176,55 @@ def api_ssf_stream():
 #  엑셀 서식이 곧 화면 구조이고(build_layout.py 로 뜬 layout_ssf.json),
 #  리더는 가공하지 않은 원본 그리드만 준다. 틀은 다시 뜨기 전까지 그대로 쓴다.
 
-@app.route("/api/ssf/layout")
-def api_ssf_layout():
+#  SSF 와 SSO 가 같은 구조라 한 벌로 처리한다.
+#  프리셋 이름(build_layout.PRESETS) → 그 화면의 리더
+_FRAME_READERS = {
+    "ssf": lambda: reader_ssf.monitor,
+    "sso": lambda: reader_sso.monitor,
+}
+
+
+def _layout_mtime(preset):
+    """틀 파일의 수정 시각. 90KB JSON 을 매초 파싱하지 않으려고 mtime 만 본다."""
     import build_layout
-    d = build_layout.load()
+    path = os.path.join(BASE_DIR, build_layout.out_for(preset))
+    try:
+        return int(os.path.getmtime(path))
+    except OSError:
+        return 0
+
+
+@app.route("/api/sso/months")
+def api_sso_months():
+    """월물별(Expiry1/Expiry2) Delta·Gamma·Theo PnL.
+
+    이 표만은 원본 그리드에 없다 — 엑셀 어느 범위에도 없고, reader_sso 가
+    Position 시트를 만기별로 갈라 집계한 값이다. 값 폴링(1초)보다 느리게
+    받아도 되는 성질이라 /api/sso 전체 대신 이 조각만 따로 준다."""
+    d = reader_sso.monitor.get_full()
     if d is None:
-        return jsonify({"error": "틀이 없습니다. build_layout.py 를 먼저 실행하세요"}), 404
+        return jsonify({"error": "not ready"}), 503
+    return jsonify({"months": d.get("months"), "updated": d.get("updated")})
+
+
+@app.route("/api/<preset>/layout")
+def api_frame_layout(preset):
+    if preset not in _FRAME_READERS:
+        abort(404)
+    import build_layout
+    d = build_layout.load(build_layout.out_for(preset))
+    if d is None:
+        return jsonify({"error": f"틀이 없습니다. 콘솔에서 't' 로 모니터를 멈추고 "
+                                 f"'y' 를 눌러 틀을 뜨세요 ({preset})"}), 404
     return jsonify(d)
 
 
-@app.route("/api/ssf/raw")
-def api_ssf_raw():
-    """가공 전 B2:AL44 원본 값. 틀과 [행][열] 인덱스가 1:1 대응."""
-    grid = reader_ssf.monitor.get_raw_grid()
+@app.route("/api/<preset>/raw")
+def api_frame_raw(preset):
+    """가공 전 원본 그리드. 틀과 [행][열] 인덱스가 1:1 대응."""
+    if preset not in _FRAME_READERS:
+        abort(404)
+    grid = _FRAME_READERS[preset]().get_raw_grid()
     if grid is None:
         return jsonify({"error": "not ready"}), 503
     import datetime as _dt
@@ -207,18 +244,8 @@ def api_ssf_raw():
         "values":  [[_cell(v) for v in row] for row in grid],
         "updated": _dt.datetime.now().strftime("%H:%M:%S"),
         # 콘솔 'y' 로 틀을 다시 뜨면 이 값이 바뀐다 → 화면이 알아서 새 틀을 받는다
-        "layout_built": _layout_mtime(),
+        "layout_built": _layout_mtime(preset),
     })
-
-
-def _layout_mtime():
-    """틀 파일의 수정 시각. 90KB JSON 을 매초 파싱하지 않으려고 mtime 만 본다."""
-    import build_layout
-    path = os.path.join(BASE_DIR, build_layout.DEFAULT_OUT)
-    try:
-        return int(os.path.getmtime(path))
-    except OSError:
-        return 0
 
 
 # ── SSO MM (Option_DashBoard 탭) ──────────────────────────────────────────
@@ -425,7 +452,7 @@ _CMD2    = "    #  LOG :  l=로그모드  x=로그저장                 #"
 #           9           12    2    8    2    6    2    6   1  → 48
 _CMD3    = "    #  ETC :  t=모니터모드  d=스냅샷  c=화면  q=종료 #"
 _CMD4    = "    #  XL  :  o=포지션복사  z=일과종료(복사+정지)    #"
-_CMD5    = "    #  NEW :  y=틀 다시뜨기 (t 로 모니터 정지 후)    #"
+_CMD5    = "    #  NEW :  y=틀 다시뜨기 SSF+SSO (t 로 정지 후)   #"
 #           9         10                                       → 48
 _CMD_ROW = 19  # CMD> 가 출력되는 행 번호 (1-based)
 
@@ -730,13 +757,18 @@ def _rebuild_layout():
         t0 = _t.time()
         try:
             import build_layout
-            _log.warning("틀 뜨기 시작 — 12~30초 걸립니다")
-            build_layout.build(verbose=False)
-            d = build_layout.load()
-            panes = " | ".join(f"{p['name']} {p['range']}" for p in (d or {}).get("panes", []))
-            _log.warning(f"틀 뜨기 완료 ({_t.time()-t0:.0f}초) — {panes}"
-                         f" · 스타일 {len((d or {}).get('palette', []))}종"
-                         f" · 't' 로 모니터를 다시 켜세요")
+            _log.warning("틀 뜨기 시작 — 화면당 12~30초 걸립니다")
+            for name, cfg in build_layout.PRESETS.items():
+                build_layout.build(sheet=cfg["sheet"], panes=cfg["panes"],
+                                   out=cfg["out"], origin=cfg["origin"],
+                                   direction=cfg["dir"], verbose=False)
+                d = build_layout.load(cfg["out"])
+                rngs = " | ".join(f"{p['name']} {p['range']}"
+                                  for p in (d or {}).get("panes", []))
+                _log.warning(f"  [{name}] {cfg['sheet']} — {rngs}"
+                             f" · 스타일 {len((d or {}).get('palette', []))}종")
+            _log.warning(f"틀 뜨기 완료 ({_t.time()-t0:.0f}초)"
+                         f" — 't' 로 모니터를 다시 켜세요")
         except Exception as e:            # noqa: BLE001
             _log.error(f"틀 뜨기 실패: {e}")
         finally:

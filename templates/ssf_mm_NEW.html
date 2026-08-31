@@ -66,6 +66,7 @@
   <a class="tab" href="sso_mm.html">SSO MM</a>
   <a class="tab" href="dividend.html">Dividend</a>
   <a class="tab active" href="ssf_mm_NEW.html">SSF MM NEW</a>
+  <a class="tab" href="sso_mm_NEW.html">SSO MM NEW</a>
 </div>
 
 <div class="info-bar" id="infoBar" style="display:none">
@@ -118,7 +119,15 @@ function fmtCell(v, nf) {
   //   0 을 '-' 로 보이게 한다. 구역을 안 나누면 화면엔 '0' 이 찍힌다.
   //   등락률 '[빨강]"+"0.00%" ";[파랑]"-"0.00%" ";0.00%" "' 처럼
   //   구역마다 색과 접두부호가 따로 붙는 것도 여기서 살린다.
-  const secs = splitFormat(nf || "");
+  // 서식이 아예 없으면(General) 구역을 따질 게 없다. 여기서 갈라두지 않으면
+  // 빈 구역("")을 '글자만 있는 구역' 으로 오인해 값이 통째로 사라진다.
+  const nfs = String(nf || "").trim();
+  if (!nfs || /^(G\/표준|General)$/i.test(nfs)) {
+    return { t: Number.isInteger(v) ? v.toLocaleString()
+                                    : String(Math.round(v * 100) / 100), c: "" };
+  }
+
+  const secs = splitFormat(nfs);
   let f, signInFormat = false;
   if (v === 0)     f = secs[2] !== undefined ? secs[2] : secs[0];
   else if (v < 0) {
@@ -134,11 +143,6 @@ function fmtCell(v, nf) {
   const clean = f.replace(/\[[^\]]*\]/g, "")
                  .replace(/[_*]./g, "")
                  .replace(/"([^"]*)"/g, "$1");
-
-  if (!clean || /^(G\/표준|General)$/i.test(clean)) {
-    return { t: Number.isInteger(v) ? v.toLocaleString()
-                                    : String(Math.round(v * 100) / 100), c: color };
-  }
 
   const num = clean.match(/[#0][#0,.]*/);            // 숫자 자리 덩어리
   if (!num) return { t: clean, c: color };

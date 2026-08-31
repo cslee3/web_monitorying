@@ -93,6 +93,12 @@ POS_SHEET  = "Position"
 DASH_SHEET = "DashBoard"
 POS_RANGE  = "B3:AC3000"
 
+# ── 틀 기반 화면(SSO MM NEW)용 원본 그리드 ─────────────────────────────
+#  가공하지 않은 값을 통째로 한 번 읽어 둔다. 화면은 틀(layout_sso.json)의
+#  구역별 (row_off, col_off) 로 여기서 잘라 쓰므로 구역이 늘어도 COM 읽기는
+#  그대로 1회다. 좌상단은 build_layout PRESETS['sso']['origin'] 과 같아야 한다.
+RAW_RANGE  = "B2:X350"      # B2 기준 — 마스터 헤더(B2)+본문(B3:M9) + 종목 덩어리(B11:X…)
+
 # Position 열 오프셋 (B=0 기준)
 P_FUND, P_CODE, P_UNDER = 0, 1, 2
 P_EXP                   = 12     # N 만기
@@ -168,6 +174,8 @@ class SsoMonitor:
         self._clients       = []
         self._full_lock     = threading.Lock()
         self._full_data     = None
+        self._raw_lock      = threading.Lock()
+        self._raw_grid      = None   # B2:X350 원본 값 (틀 기반 화면용)
         self._running        = False  # 기본값: 중지 (터미널에서 r 입력으로 시작)
         self._read_ok        = False  # 마지막 Excel 읽기 성공 여부
         self._last_status_ts = 0
@@ -211,6 +219,11 @@ class SsoMonitor:
             try: self._clients.remove(q)
             except ValueError: pass
 
+    def get_raw_grid(self):
+        """가공 전 B2:X350 원본 그리드. 틀(layout_sso.json)과 인덱스가 1:1 대응."""
+        with self._raw_lock:
+            return self._raw_grid
+
     def get_full(self):
         with self._full_lock:
             return self._full_data
@@ -239,13 +252,12 @@ class SsoMonitor:
 
     # ── 상세 데이터 파싱 (3초 캐시) ──────────────────────────────────────
 
-    def _parse_detail(self, ws):
-        """B11:Q350 범위를 읽어 종목별 flat rows 반환.
+    def _parse_detail(self, raw):
+        """종목 덩어리(B11:X350) 를 종목별 flat rows 로. 값은 이미 읽힌 것을 받는다
+        — 원본 그리드를 한 번만 읽고 잘라 쓰기 위해서다.
         각 row: {"type": "summary"|"futures"|"option", "cells": {cidx: {v, color}}}
         """
-        try:
-            raw = ws.Range("B11:X350").Value
-        except Exception:
+        if not raw:
             return {}
 
         detail = {}
@@ -330,7 +342,12 @@ class SsoMonitor:
         return out
 
     def _read_full(self, ws, with_detail=True):
-        all_vals = ws.Range("B3:M9").Value
+        # 원본 그리드를 한 번 읽어 두고 마스터 표는 여기서 잘라 쓴다.
+        # (B3:M9 를 따로 읽던 것을 합쳤다 — COM 왕복이 하나 준다)
+        raw = ws.Range(RAW_RANGE).Value
+        with self._raw_lock:
+            self._raw_grid = raw
+        all_vals = [row[:12] for row in raw[1:8]]       # B3:M9 (raw 는 B2 부터)
 
         # ColorScale 컬럼별 min/max 사전 계산
         cs_vals = {cidx: [] for cidx in COLORSCALE_CIDX}
@@ -362,7 +379,7 @@ class SsoMonitor:
             "num_cidx": list(NUM_CIDX),
             "rows":     rows,
             "updated":  datetime.datetime.now().strftime("%H:%M:%S"),
-            "detail":   self._parse_detail(ws) if with_detail else None,
+            "detail":   self._parse_detail(raw[9:]) if with_detail else None,
             "months":   self._read_month_tables(ws, all_vals) if with_detail else None,
         }
         return result
