@@ -31,7 +31,11 @@
   #status { padding: 40px; text-align: center; color: #888; font-size: 14px; }
   #status.err { color: #c0392b; }
 
-  .grid-wrap { overflow: auto; flex: 1; min-height: 0; padding: 4px; }
+  /* zoom = 화면 배율. 0.9 = 90%. 이 숫자만 바꾸면 된다.
+     글꼴과 열 너비가 같이 줄어야 엑셀 비율이 안 깨지므로 zoom 을 쓴다
+     (transform: scale() 은 자리를 안 줄여 여백·스크롤이 어긋난다).
+     틀(layout_*.json)은 다시 뜰 필요 없다. */
+  .grid-wrap { overflow: auto; flex: 1; min-height: 0; padding: 4px; zoom: 0.9; }
   /* 마스터 표 + 월물 표를 한 줄에 나란히 (기존 SSO MM 의 .sum-row 와 같은 배치) */
   /* 창이 좁으면 월물 표가 아래로 내려간다 (기존 .sum-row 와 같은 동작).
      안 그러면 잘려서 안 보인다. */
