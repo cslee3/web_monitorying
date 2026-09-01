@@ -72,8 +72,12 @@ DEFAULT_OUT   = PRESETS[DEFAULT_PRESET]["out"]
 GRID_ORIGIN   = PRESETS[DEFAULT_PRESET]["origin"]
 DEFAULT_PANES = PRESETS[DEFAULT_PRESET]["panes"]
 
-BUSY_RETRIES  = 8
-BUSY_WAIT_SEC = 1.0
+# 엑셀은 재계산 중이거나 사용자가 셀을 만지면 COM 호출을 거부한다
+# (RPC_E_CALL_REJECTED). 틀 뜨기는 수십 초짜리라 그 사이 한 번만 못 버텨도
+# 통째로 날아간다. 짧게 시작해 배로 늘리며 합계 ~25초까지 기다린다.
+BUSY_RETRIES  = 12
+BUSY_WAIT_SEC = 0.2
+BUSY_WAIT_MAX = 3.0
 
 # Excel 상수
 _XL_NONE_COLORINDEX = -4142          # 채우기 없음
@@ -91,6 +95,11 @@ _VALIGN = {-4107: "bottom", -4108: "middle", -4160: "top", -4130: "middle"}
 #  읽기 비용 3.07 ms/셀(4방향) — 이벤트성 실행이라 감수한다.
 BORDER_EDGES = ((7, "left"), (8, "top"), (9, "bottom"), (10, "right"))
 _DIAG_EDGES  = ((5, "down"), (6, "up"))      # xlDiagonalDown / xlDiagonalUp
+
+# 대각선 테두리는 **기본으로 안 읽는다**. 네 구역 4,906칸을 전수 조사했더니
+# 대각선이 **0개**인데, 없는 걸 확인하는 데만 11.5초(SSO 만 12초)를 썼다.
+# 대각선을 쓰는 시트를 틀로 뜰 일이 생기면 이걸 True 로.
+READ_DIAGONALS = False
 _LS_NONE  = -4142                            # xlLineStyleNone
 _LS_STYLE = {1: "solid", -4115: "dashed", -4118: "dotted", -4119: "double",
              4: "dashed", 5: "dashed", 13: "solid"}
@@ -171,13 +180,15 @@ def _gridline(wb, xl):
 
 
 def _rty(fn):
+    wait = BUSY_WAIT_SEC
     for i in range(BUSY_RETRIES):
         try:
             return fn()
         except pywintypes.com_error as e:
             if (e.args[0] if e.args else 0) not in _COM_BUSY or i == BUSY_RETRIES - 1:
                 raise
-            time.sleep(BUSY_WAIT_SEC)
+            time.sleep(wait)
+            wait = min(wait * 2, BUSY_WAIT_MAX)
 
 
 def _get_sheet(sheet):
@@ -372,7 +383,90 @@ def _read_conditions(ws, r1, c1, r2, c2, verbose=False):
     return out
 
 
-def _cell_css(cell, std_font, std_size):
+# 구역 전체에 한 번만 물어볼 속성. 엑셀은 여러 칸에 걸친 Range 의 속성이
+# 제각각이면 None 을 준다 — 값이 나오면 **모든 칸이 같다**는 뜻이라 칸마다
+# 다시 물어볼 필요가 없다. 실측: 17개 중 10개가 균일했다.
+#
+# ※ 테두리에는 이 수를 쓰면 안 된다. Borders(InsideVertical) 은 섞여 있어도
+#   None 이 아니라 '없음(-4142)' 을 돌려준다 — DashBoard!B5:AB44 는 안쪽 칸
+#   27개 중 18개에 세로선이 있는데도 '없음' 이라고 답한다. 그대로 믿으면
+#   세로 구분선이 전부 날아간다.
+_UNI_PROPS = (
+    ("int_idx",  lambda a: a.Interior.ColorIndex),
+    ("int_col",  lambda a: a.Interior.Color),
+    ("f_color",  lambda a: a.Font.Color),
+    ("f_bold",   lambda a: a.Font.Bold),
+    ("f_italic", lambda a: a.Font.Italic),
+    ("f_under",  lambda a: a.Font.Underline),
+    ("f_strike", lambda a: a.Font.Strikethrough),
+    ("f_name",   lambda a: a.Font.Name),
+    ("f_size",   lambda a: a.Font.Size),
+    ("h_align",  lambda a: a.HorizontalAlignment),
+    ("v_align",  lambda a: a.VerticalAlignment),
+    ("wrap",     lambda a: a.WrapText),
+    ("indent",   lambda a: a.IndentLevel),
+    ("orient",   lambda a: a.Orientation),
+    ("merged",   lambda a: a.MergeCells),
+    ("numfmt",   lambda a: a.NumberFormat),
+)
+
+
+PROBE_SAMPLES = 3          # 구역 조회값을 대조해 볼 표본 칸 수
+
+
+def _probe_pane(area, nrow, ncol, verbose=False):
+    """구역 전체가 같은 값인 속성만 골라 돌려준다. 키가 없으면 칸마다 읽어야 한다.
+
+    구역 조회값을 그냥 믿지 않고 **표본 칸과 대조**한다 (위 주석의 거짓말 때문).
+    한 칸이라도 다르면 그 속성은 버리고 칸마다 읽는다."""
+    cand = {}
+    for key, get in _UNI_PROPS:
+        try:
+            v = _rty(lambda get=get: get(area))
+        except Exception:                      # noqa: BLE001
+            continue
+        if v is not None:
+            cand[key] = v
+    if not cand:
+        return {}
+
+    # 표본 칸 — 처음·가운데·끝
+    picks = []
+    for i in range(PROBE_SAMPLES):
+        r = 1 + (nrow - 1) * i // max(1, PROBE_SAMPLES - 1)
+        c = 1 + (ncol - 1) * i // max(1, PROBE_SAMPLES - 1)
+        picks.append((r, c))
+
+    getters = dict(_UNI_PROPS)
+    liars = set()
+    for r, c in picks:
+        try:
+            cell = _rty(lambda r=r, c=c: area.Cells(r, c))
+        except Exception:                      # noqa: BLE001
+            continue
+        for key in list(cand):
+            if key in liars:
+                continue
+            try:
+                cv = _rty(lambda key=key: getters[key](cell))
+            except Exception:                  # noqa: BLE001
+                liars.add(key)
+                continue
+            if cv != cand[key]:
+                liars.add(key)
+
+    uni = {k: v for k, v in cand.items() if k not in liars}
+    if verbose:
+        msg = (f"   구역 균일 서식 {len(uni)}/{len(_UNI_PROPS)}종 "
+               f"— 이만큼은 칸마다 안 묻는다")
+        if liars:
+            msg += f"  (구역 조회가 틀린 항목 {len(liars)}개는 버림: "
+            msg += ", ".join(sorted(liars)) + ")"
+        print(msg)
+    return uni
+
+
+def _cell_css(cell, std_font, std_size, uni=None):
     """셀 하나의 서식을 (CSS 조각 목록, General정렬여부) 로.
 
     엑셀 **General 맞춤**은 고정값이 아니라 값 종류로 정해진다(숫자=오른쪽,
@@ -380,11 +474,16 @@ def _cell_css(cell, std_font, std_size):
     이걸 버리면 숫자가 전부 왼쪽으로 붙는다."""
     css = []
     general = False
+    uni = uni or {}
+
+    def U(key, read):
+        """구역 전체가 균일하면 그 값을, 아니면 이 칸에서 읽는다."""
+        return uni[key] if key in uni else _rty(read)
 
     # ── 채우기 ──────────────────────────────────────────────────────────
     try:
-        if _rty(lambda: cell.Interior.ColorIndex) != _XL_NONE_COLORINDEX:
-            bg = _color(_rty(lambda: cell.Interior.Color))
+        if U("int_idx", lambda: cell.Interior.ColorIndex) != _XL_NONE_COLORINDEX:
+            bg = _color(U("int_col", lambda: cell.Interior.Color))
             if bg and bg.lower() != "#ffffff":
                 css.append(f"background:{bg}")
     except Exception:                          # noqa: BLE001
@@ -392,39 +491,39 @@ def _cell_css(cell, std_font, std_size):
 
     # ── 글꼴 ────────────────────────────────────────────────────────────
     try:
-        fg = _color(_rty(lambda: cell.Font.Color))
+        fg = _color(U("f_color", lambda: cell.Font.Color))
         if fg and fg.lower() != "#000000":
             css.append(f"color:{fg}")
     except Exception:                          # noqa: BLE001
         pass
     try:
-        if _rty(lambda: cell.Font.Bold):
+        if U("f_bold", lambda: cell.Font.Bold):
             css.append("font-weight:bold")
     except Exception:                          # noqa: BLE001
         pass
     try:
-        if _rty(lambda: cell.Font.Italic):
+        if U("f_italic", lambda: cell.Font.Italic):
             css.append("font-style:italic")
     except Exception:                          # noqa: BLE001
         pass
     try:
         deco = []
-        if int(_rty(lambda: cell.Font.Underline)) != -4142:   # xlUnderlineStyleNone
+        if int(U("f_under", lambda: cell.Font.Underline)) != -4142:  # xlUnderlineStyleNone
             deco.append("underline")
-        if _rty(lambda: cell.Font.Strikethrough):
+        if U("f_strike", lambda: cell.Font.Strikethrough):
             deco.append("line-through")
         if deco:
             css.append("text-decoration:" + " ".join(deco))
     except Exception:                          # noqa: BLE001
         pass
     try:                                        # 시트 기본과 다를 때만
-        nm = str(_rty(lambda: cell.Font.Name) or "")
+        nm = str(U("f_name", lambda: cell.Font.Name) or "")
         if nm and nm != std_font:
             css.append(f"font-family:'{nm}',sans-serif")
     except Exception:                          # noqa: BLE001
         pass
     try:
-        sz = float(_rty(lambda: cell.Font.Size) or 0)
+        sz = float(U("f_size", lambda: cell.Font.Size) or 0)
         if sz and std_size and abs(sz - std_size) > 0.1:
             css.append(f"font-size:{round(BASE_FONT_PX * sz / std_size, 1)}px")
     except Exception:                          # noqa: BLE001
@@ -432,7 +531,7 @@ def _cell_css(cell, std_font, std_size):
 
     # ── 맞춤 ────────────────────────────────────────────────────────────
     try:
-        h  = int(_rty(lambda: cell.HorizontalAlignment))
+        h  = int(U("h_align", lambda: cell.HorizontalAlignment))
         if h == _XL_GENERAL:
             general = True                     # 값 종류에 따라 화면이 정한다
         else:
@@ -442,24 +541,24 @@ def _cell_css(cell, std_font, std_size):
     except Exception:                          # noqa: BLE001
         pass
     try:
-        va = _VALIGN.get(_rty(lambda: cell.VerticalAlignment), "")
+        va = _VALIGN.get(U("v_align", lambda: cell.VerticalAlignment), "")
         if va and va != "bottom":              # 표의 기본값이 bottom 이라 생략
             css.append(f"vertical-align:{va}")
     except Exception:                          # noqa: BLE001
         pass
     try:                                        # 자동 줄바꿈 켜진 칸만 흘려 쓴다
-        if _rty(lambda: cell.WrapText):
+        if U("wrap", lambda: cell.WrapText):
             css.append("white-space:pre-wrap")
     except Exception:                          # noqa: BLE001
         pass
     try:
-        ind = int(_rty(lambda: cell.IndentLevel) or 0)
+        ind = int(U("indent", lambda: cell.IndentLevel) or 0)
         if ind:
             css.append(f"padding-left:{5 + ind * 9}px")
     except Exception:                          # noqa: BLE001
         pass
     try:                                        # 세로쓰기·기울인 헤더
-        ori = int(_rty(lambda: cell.Orientation) or 0)
+        ori = int(U("orient", lambda: cell.Orientation) or 0)
         if ori in (-4166, -4170):               # xlVertical / xlDownward
             css.append("writing-mode:vertical-rl")
         elif ori == -4171:                      # xlUpward
@@ -471,9 +570,12 @@ def _cell_css(cell, std_font, std_size):
 
     # ── 테두리 ──────────────────────────────────────────────────────────
     #  기본 격자(1px #e6e6e6)를 덮어쓴다. 굵은 구분선이 표의 섹션을 나눈다.
+    #  Borders 컬렉션을 매번 가져오면 0.24ms 씩 더 든다 — 칸당 한 번만.
+    #  실측 3.85 → 2.78 ms/셀
+    bs = _rty(lambda: cell.Borders)
     for edge, side in BORDER_EDGES:
         try:
-            b  = _rty(lambda edge=edge: cell.Borders(edge))
+            b  = _rty(lambda edge=edge: bs(edge))
             ls = int(_rty(lambda: b.LineStyle))
             if ls == _LS_NONE:
                 continue
@@ -487,9 +589,9 @@ def _cell_css(cell, std_font, std_size):
     # ── 대각선 ──────────────────────────────────────────────────────────
     #  CSS 에 대각 테두리가 없어 그라디언트로 그린다. background 뒤에 와야
     #  단축 속성(background:)에 안 지워진다.
-    for edge, kind in _DIAG_EDGES:
+    for edge, kind in (_DIAG_EDGES if READ_DIAGONALS else ()):
         try:
-            b = _rty(lambda edge=edge: cell.Borders(edge))
+            b = _rty(lambda edge=edge: bs(edge))
             if int(_rty(lambda: b.LineStyle)) == _LS_NONE:
                 continue
             col = _color(_rty(lambda: b.Color)) or "#000000"
@@ -545,6 +647,9 @@ def _build_pane(area, vals, nrow, ncol, style_id, std_font, std_size, verbose=Fa
     General 맞춤은 값을 봐야 정해지므로 **두 번에 나눠** 만든다.
       ① 셀마다 CSS 조각과 맞춤 후보를 모은다
       ② 열 다수결로 빈 칸을 채우고, 그제서야 팔레트에 넣는다"""
+    with EXCEL_LOCK:
+        uni = _probe_pane(area, nrow, ncol, verbose)
+
     grid = []
     for r in range(1, nrow + 1):
         row = []
@@ -553,13 +658,14 @@ def _build_pane(area, vals, nrow, ncol, style_id, std_font, std_size, verbose=Fa
         with EXCEL_LOCK:
             for c in range(1, ncol + 1):
                 cell = _rty(lambda r=r, c=c: area.Cells(r, c))
-                css, general = _cell_css(cell, std_font, std_size)
+                css, general = _cell_css(cell, std_font, std_size, uni)
 
                 # 병합 — 슬레이브 셀은 렌더링에서 건너뛴다
                 cs = rs = 1
                 skip = False
                 try:
-                    if _rty(lambda: cell.MergeCells):
+                    if (uni["merged"] if "merged" in uni
+                            else _rty(lambda: cell.MergeCells)):
                         ma = _rty(lambda: cell.MergeArea)
                         m  = _rty(lambda: ma.Cells(1, 1))
                         if (_rty(lambda: cell.Row) == _rty(lambda: m.Row)
@@ -579,7 +685,8 @@ def _build_pane(area, vals, nrow, ncol, style_id, std_font, std_size, verbose=Fa
                 if skip:
                     item["skip"] = 1
                 try:
-                    nf = str(_rty(lambda: cell.NumberFormat) or "")
+                    nf = str((uni["numfmt"] if "numfmt" in uni
+                              else _rty(lambda: cell.NumberFormat)) or "")
                     if nf and nf not in ("General", "@", "G/표준"):
                         item["nf"] = nf
                 except Exception:              # noqa: BLE001
