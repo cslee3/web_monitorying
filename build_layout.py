@@ -15,15 +15,15 @@ build_layout.py — 엑셀에서 화면 '틀'을 떠서 JSON 으로 저장한다
 구역이 늘어도 COM 읽기는 그대로 1회다.
 
 화면마다 프리셋이 있다(PRESETS). 첫 인자로 고른다.
-    ssf = DashBoard        B5:AB44 | AF5:AL44        (나란히)
-    sso = Option_DashBoard B2:M9   / B11:X*          (위아래, 행 자동)
+    ssf = DashBoard        B5:AC44 | AG5:AM44        (나란히)
+    sso = Option_DashBoard B2:M10  / B12:X*          (위아래, 행 자동)
 
 실행:
     python build_layout.py                                 # ssf (기본)
     python build_layout.py sso
     python build_layout.py sso --show
-    python build_layout.py --panes "main=B5:AB44,idx=AF5:AL44"
-    python build_layout.py --panes "B5:AB44,AF5:AL44"      # 이름 생략 → p1,p2
+    python build_layout.py --panes "main=B5:AC44,idx=AG5:AM44"
+    python build_layout.py --panes "B5:AC44,AG5:AM44"      # 이름 생략 → p1,p2
 
 엑셀 서식을 바꿨을 때만 다시 돌리면 된다.
 """
@@ -52,17 +52,20 @@ PRESETS = {
         "origin": "B2",
         "out":    "layout_ssf.json",
         "dir":    "row",                    # 개별종목 표 | 지수 표 나란히
-        "panes":  [("main", "B5:AB44"),     # MM 개별종목 + 소계/합계
-                   ("idx",  "AF5:AL44")],   # 지수 정보
+        "panes":  [("main", "B5:AC44"),     # MM 개별종목 + 소계/합계
+                   ("idx",  "AG5:AM44")],   # 지수 정보
     },
     "sso": {
         "sheet":  "Option_DashBoard",
         "origin": "B2",
         "out":    "layout_sso.json",
         "dir":    "column",                 # 마스터 표 위, 종목 덩어리 아래
-        # 종목 덩어리는 포지션에 따라 행 수가 바뀐다 → 끝 행을 '*' 로 자동 탐지
-        "panes":  [("master", "B2:M9"),     # 상단 마스터 도표 (2행이 헤더)
-                   ("detail", "B11:X*")],   # 종목별(소계/선물/옵션) 덩어리
+        # 종목 덩어리는 포지션에 따라 행 수가 바뀐다 → 끝 행을 '*' 로 자동 탐지.
+        # 마스터 행 수는 **의무 종목 수**라 늘 수 있다. 늘면 이 두 줄을 같이
+        # 밀어야 한다 (2026-09-01 효성중공업 추가로 M9→M10, B11→B12 이 됐다).
+        # 리더(reader_sso._split_grid)는 값을 보고 찾으므로 안 고쳐도 된다.
+        "panes":  [("master", "B2:M10"),    # 상단 마스터 도표 (2행이 헤더)
+                   ("detail", "B12:X*")],   # 종목별(소계/선물/옵션) 덩어리
     },
 }
 DEFAULT_PRESET = "ssf"
@@ -892,7 +895,7 @@ def main(argv):
         if a == "--sheet" and i + 1 < len(argv):
             i += 1; sheet = argv[i]
         elif a == "--panes" and i + 1 < len(argv):
-            # --panes "main=B5:AB44,idx=AF5:AL44"  (이름 생략 시 p1,p2…)
+            # --panes "main=B5:AC44,idx=AG5:AM44"  (이름 생략 시 p1,p2…)
             i += 1
             panes = []
             for k, item in enumerate(argv[i].split(","), 1):

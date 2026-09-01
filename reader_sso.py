@@ -162,6 +162,33 @@ def _agg_by_expiry(pos_vals, expiry):
     return out
 
 
+def _split_grid(grid):
+    """원본 그리드를 (마스터 본문, 종목 덩어리 시작 인덱스) 로 가른다.
+
+    행 번호를 박아두면 종목이 하나 늘 때마다 화면이 통째로 밀린다
+    (2026-09-01 효성중공업 추가로 실제로 그랬다). 그래서 값을 보고 찾는다.
+      · 마스터 본문 = B3 부터 **처음 만나는 빈 행 앞**까지
+      · 종목 덩어리 = 그 아래에서 B열이 다시 'StockCode' 인 행부터
+    """
+    body = []
+    i = 1                                     # grid[0] = 2행(마스터 헤더)
+    while i < len(grid):
+        code = str(grid[i][0] or "").strip()
+        if not code:
+            break
+        body.append(grid[i][:12])
+        i += 1
+
+    det = i
+    while det < len(grid):
+        if str(grid[det][0] or "").strip() == "StockCode":
+            break
+        det += 1
+    else:
+        det = i + 1                           # 못 찾으면 빈 행 하나 건너뛴 자리
+    return body, det
+
+
 class SsoMonitor:
     """
     Option_DashBoard 탭을 주기적으로 읽어 변경분을 SSE 클라이언트에 push.
@@ -348,7 +375,7 @@ class SsoMonitor:
         grid = ws.Range(RAW_RANGE).Value
         with self._raw_lock:
             self._raw_grid = grid
-        all_vals = [row[:12] for row in grid[1:8]]      # B3:M9 (grid 는 B2 부터)
+        all_vals, det_start = _split_grid(grid)
 
         # ColorScale 컬럼별 min/max 사전 계산
         cs_vals = {cidx: [] for cidx in COLORSCALE_CIDX}
@@ -380,7 +407,7 @@ class SsoMonitor:
             "num_cidx": list(NUM_CIDX),
             "rows":     rows,
             "updated":  datetime.datetime.now().strftime("%H:%M:%S"),
-            "detail":   self._parse_detail(grid[9:]) if with_detail else None,
+            "detail":   self._parse_detail(grid[det_start:]) if with_detail else None,
             "months":   self._read_month_tables(ws, all_vals) if with_detail else None,
         }
         return result

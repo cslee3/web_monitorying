@@ -449,11 +449,11 @@ function applyValues(d) {
    SSF MM 화면과 같은 항목을 같은 자리에 보여준다. 값은 이미 받아 둔
    원본 그리드(B2 기준)에서 그대로 꺼내 쓰므로 추가 요청이 없다.
      C2 BaseDate · C3 Ytd · F2 I/R · I2 Expiry1 · I3 Expiry2
-     U3 Delta Alert · V3 Excel Updated                                    */
+     V3 Delta Alert · W3 Excel Updated   (2026-09-01 N열 신설로 U/V→V/W)                                    */
 const _BAR = [
   ["hBaseDate", 0, 1, "date"], ["hYtd", 1, 1, "date"], ["hIr",   0, 4, "pct"],
   ["hExp1",     0, 7, "date"], ["hExp2", 1, 7, "date"],
-  ["hU3",       1, 19, "raw"], ["hV3",  1, 20, "raw"],
+  ["hU3",       1, 20, "raw"], ["hV3",  1, 21, "raw"],
 ];
 
 function fillInfoBar(vals) {

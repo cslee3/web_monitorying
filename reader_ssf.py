@@ -28,8 +28,9 @@ from logger import get_logger
 log = get_logger(__name__)
 
 # ── 컬럼 정의 ──────────────────────────────────────────────────────────────
-# MM sections: B5:AA36, B38:AA40, B42:AA43
-# cidx = 0-based from B  (B=0, C=1, ..., H=6, I=7 skip, J=8, ..., AA=25)
+# MM sections: B5:AB36, B38:AB40, B42:AB43
+# cidx = 0-based from B  (B=0, C=1, ..., J=8, ..., N=12, ..., AC=27)
+#   2026-09-01 DashBoard 에 N열이 생겨 12 이상이 한 칸씩 밀렸다.
 MM_COLS = [
     (0,  "Stock",         lambda v: str(v) if v else ""),
     (1,  "StockName",     lambda v: str(v) if v else ""),
@@ -43,21 +44,22 @@ MM_COLS = [
     # cidx 9 = K열 Bid  (Excel 숨김)
     (10, "MM Spread",     lambda v: str(v) if v else ""),
     (11, "Vol Score",     lambda v: _num(v, 2)),
-    (12, "△Shares",       lambda v: _num(v, 0)),
-    (13, "Diff",          lambda v: _num(v, 0)),
-    # cidx 14 = O열 Vol(Lots) (Excel 숨김)
-    (15, "Vol(Mil)",      lambda v: _num(v, 0)),
-    (16, "Delta(Shr)",    lambda v: _num(v, 0)),
-    (17, "Delta(Mil)",    lambda v: _num(v, 0)),
-    (18, "Basis Ratio",   _pct),
-    (19, "Theo Basis",    lambda v: _num(v, 0)),
-    (20, "Ex1 B-Sp",      lambda v: _num(v, 0)),
-    (21, "Ex1 S-Sp",      lambda v: _num(v, 0)),
-    (22, "Ex2 Basis",     lambda v: _num(v, 0)),
-    (23, "Ex2 B-Sp",      lambda v: _num(v, 0)),
-    (24, "Ex2 S-Sp",      lambda v: _num(v, 0)),
-    (25, "MTM PnL",       lambda v: _num(v, 0)),
-    (26, "Theo PnL",      lambda v: _num(v, 0)),
+    (13, "△Shares",       lambda v: _num(v, 0)),
+    (14, "Diff",          lambda v: _num(v, 0)),
+    # cidx 12 = N열 — 2026-09-01 신설(헤더 없음). 화면에는 안 쓴다
+    # cidx 15 = Q열 Volume(Lots) (Excel 숨김)
+    (16, "Vol(Mil)",      lambda v: _num(v, 0)),
+    (17, "Delta(Shr)",    lambda v: _num(v, 0)),
+    (18, "Delta(Mil)",    lambda v: _num(v, 0)),
+    (19, "Basis Ratio",   _pct),
+    (20, "Theo Basis",    lambda v: _num(v, 0)),
+    (21, "Ex1 B-Sp",      lambda v: _num(v, 0)),
+    (22, "Ex1 S-Sp",      lambda v: _num(v, 0)),
+    (23, "Ex2 Basis",     lambda v: _num(v, 0)),
+    (24, "Ex2 B-Sp",      lambda v: _num(v, 0)),
+    (25, "Ex2 S-Sp",      lambda v: _num(v, 0)),
+    (26, "MTM PnL",       lambda v: _num(v, 0)),
+    (27, "Theo PnL",      lambda v: _num(v, 0)),
 ]
 MM_NUM_CIDX  = {c[0] for c in MM_COLS if c[0] not in (0, 1, 10)}
 
@@ -67,41 +69,42 @@ MM_COL_SUBS = {
     4:  "Amount (Mil KRW)",
     5:  "Amount Shr1",
     6:  "Amount Shr2",
-    12: "△Shares",
-    15: "Volume (Mkrw)",
-    16: "Delta (Shares)",
-    17: "Delta (Mil)",
-    20: "Ex1 B-Spread",
-    21: "Ex1 S-Spread",
-    22: "Theo Basis",
-    23: "Ex2 B-Spread",
-    24: "Ex2 S-Spread",
+    13: "△Shares",
+    16: "Volume (Mkrw)",
+    17: "Delta (Shares)",
+    18: "Delta (Mil)",
+    21: "Ex1 B-Spread",
+    22: "Ex1 S-Spread",
+    23: "Theo Basis",
+    24: "Ex2 B-Spread",
+    25: "Ex2 S-Spread",
 }
 
-# ── 섹션 정의 — B2:AK44 단일 bulk read 기준 (COM 호출 통합) ──────────
+# ── 섹션 정의 — B2:AM44 단일 bulk read 기준 (COM 호출 통합) ──────────
 # row_s/row_e : B2 기준 0-based 행 오프셋 (row2=0, row3=1, row5=3, ...)
-# col_s/col_e : B  기준 0-based 열 오프셋 (B=0 … AA=25 … AE=29 … AK=35)
+# col_s/col_e : B  기준 0-based 열 오프셋 (B=0 … AA=25 … AC=27 … AM=37)
+#   2026-09-01 DashBoard 에 열이 하나 늘어 AC 이후가 한 칸씩 밀렸다.
 
-# MM 섹션 (B:AA = cols 0~25)
+# MM 섹션 (B:AB = cols 0~26)
 MM_SECTIONS = [
-    {"id": "main", "row_s":  3, "row_e": 34},  # B5:AA36
-    {"id": "sum1", "row_s": 36, "row_e": 38},  # B38:AA40
-    {"id": "sum2", "row_s": 40, "row_e": 42},  # B42:AA44
+    {"id": "main", "row_s":  3, "row_e": 34},  # B5:AB36
+    {"id": "sum1", "row_s": 36, "row_e": 38},  # B38:AB40
+    {"id": "sum2", "row_s": 40, "row_e": 42},  # B42:AB44
 ]
 
 # IDX2 섹션 (has_header: True면 첫 번째 행을 헤더로 처리)
 # text_ci: 문자열 그대로 표시할 relative column index (숫자 포맷 제외)
 IDX2_SECTIONS = [
-    {"id": "idx1", "row_s":  3, "row_e": 10, "col_s": 30, "col_e": 36, "has_header": True,  "text_ci": {0, 1, 2}},  # AF5:AL12 (합계 포함)
-    {"id": "idx2", "row_s": 11, "row_e": 11, "col_s": 30, "col_e": 31, "has_header": False, "text_ci": {0, 1}, "empty_dash": True},  # AF13:AG13
-    {"id": "idx3", "row_s": 12, "row_e": 13, "col_s": 30, "col_e": 36, "has_header": False, "text_ci": {0, 1, 2},
-     "header": ["IdxCode", "IndexName", "Fund", "Delta", "Volume", "MTM PnL", "Theo PnL"]},                           # AF14:AL15
-    {"id": "idx4", "row_s": 15, "row_e": 16, "col_s": 30, "col_e": 36, "has_header": False, "text_ci": {0, 1, 2},
-     "header": ["IdxCode", "IndexName", "Fund", "Delta", "Volume", "MTM PnL", "Theo PnL"]},                           # AF17:AL18
-    {"id": "idxS", "row_s": 17, "row_e": 17, "col_s": 35, "col_e": 36, "has_header": False, "text_ci": {0}},  # AK19:AL19 (Sector PnL | 값)
-    {"id": "idx5", "row_s": 18, "row_e": 25, "col_s": 30, "col_e": 36, "has_header": True,  "text_ci": {0, 1, 2}, "colorscale": False},  # AF20:AL27 (A0169000/K200 Basket 포함)
-    {"id": "idx6", "row_s": 27, "row_e": 36, "col_s": 30, "col_e": 36, "has_header": True,  "text_ci": {0, 1, 2}, "theo_pnl_rci": 5, "skip_rows": {35}, "dec4_rci": {3, 4}},  # AF29:AL38 (row35=Excel37 빈행 스킵). rci3=Vol Score,4=Sprd Score 소수4자리
-    {"id": "idx7", "row_s": 42, "row_e": 42, "col_s": 35, "col_e": 36, "has_header": False, "text_ci": {0}},  # AK44:AL44 (Expected PnL | 값)
+    {"id": "idx1", "row_s":  3, "row_e": 10, "col_s": 31, "col_e": 37, "has_header": True,  "text_ci": {0, 1, 2}},  # AG5:AM12 (합계 포함)
+    {"id": "idx2", "row_s": 11, "row_e": 11, "col_s": 31, "col_e": 32, "has_header": False, "text_ci": {0, 1}, "empty_dash": True},  # AG13:AH13
+    {"id": "idx3", "row_s": 12, "row_e": 13, "col_s": 31, "col_e": 37, "has_header": False, "text_ci": {0, 1, 2},
+     "header": ["IdxCode", "IndexName", "Fund", "Delta", "Volume", "MTM PnL", "Theo PnL"]},                           # AG14:AM15
+    {"id": "idx4", "row_s": 15, "row_e": 16, "col_s": 31, "col_e": 37, "has_header": False, "text_ci": {0, 1, 2},
+     "header": ["IdxCode", "IndexName", "Fund", "Delta", "Volume", "MTM PnL", "Theo PnL"]},                           # AG17:AM18
+    {"id": "idxS", "row_s": 17, "row_e": 17, "col_s": 36, "col_e": 37, "has_header": False, "text_ci": {0}},  # AL19:AM19 (Sector PnL | 값)
+    {"id": "idx5", "row_s": 18, "row_e": 25, "col_s": 31, "col_e": 37, "has_header": True,  "text_ci": {0, 1, 2}, "colorscale": False},  # AG20:AM27 (A0169000/K200 Basket 포함)
+    {"id": "idx6", "row_s": 27, "row_e": 36, "col_s": 31, "col_e": 37, "has_header": True,  "text_ci": {0, 1, 2}, "theo_pnl_rci": 5, "skip_rows": {35}, "dec4_rci": {3, 4}},  # AG29:AM38 (row35=Excel37 빈행 스킵). rci3=Vol Score,4=Sprd Score 소수4자리
+    {"id": "idx7", "row_s": 42, "row_e": 42, "col_s": 36, "col_e": 37, "has_header": False, "text_ci": {0}},  # AL44:AM44 (Expected PnL | 값)
 ]
 
 TOTAL_VALS = {"합계", "합 계", "Total", "소계"}
@@ -116,11 +119,11 @@ DB_DUMP_TIME  = (15, 35)
 
 # ColorScale 그라디언트 적용 컬럼 (cidx 기준)
 # F=4(Amt Mil), R=16(Delta Shr), S=17(Delta Mil), AB=26(Theo PnL)
-COLORSCALE_CIDX = {4, 16, 17, 26}
+COLORSCALE_CIDX = {4, 17, 18, 27}
 
 # cidx → 스케일 기준 cidx (값도 기준 컬럼에서 가져옴)
-# Delta(Shr) cidx16 는 Delta(Mil) cidx17 기준으로 색상 결정
-COLORSCALE_REF = {16: 17}
+# Delta(Shr) cidx17 는 Delta(Mil) cidx18 기준으로 색상 결정
+COLORSCALE_REF = {17: 18}
 
 
 def _raw_str(v):
@@ -149,7 +152,7 @@ def _raw(v):
 
 
 def _read_mm(bulk):
-    """B2:AK44 bulk 데이터 → MM_SECTIONS 슬라이싱 → 섹션 리스트 반환."""
+    """B2:AM44 bulk 데이터 → MM_SECTIONS 슬라이싱 → 섹션 리스트 반환."""
     cols = [(c[0], c[1], MM_COL_SUBS.get(c[0], "")) for c in MM_COLS]
     sections = []
     for sec in MM_SECTIONS:
@@ -167,7 +170,7 @@ def _read_mm(bulk):
 _IDX2_THEO_PNL_RCI = 6   # 7열 섹션에서 Theo PnL의 relative column index
 
 def _read_idx2(bulk):
-    """B2:AL44 bulk 데이터 → IDX2_SECTIONS 슬라이싱 → {v, bg} 2D 배열 반환."""
+    """B2:AM44 bulk 데이터 → IDX2_SECTIONS 슬라이싱 → {v, bg} 2D 배열 반환."""
     sections = []
     ncols = len(bulk[0]) if bulk else 0
     for sec in IDX2_SECTIONS:
@@ -325,7 +328,7 @@ class DashboardMonitor:
         self._running        = False  # 기본값: 중지 (터미널에서 r 입력으로 시작)
         self._wake           = threading.Event()   # resume() 시 sleep 즉시 해제
         self._raw_lock       = threading.Lock()
-        self._raw_grid       = None   # B2:AL44 원본 값 (틀 기반 화면용)
+        self._raw_grid       = None   # B2:AM44 원본 값 (틀 기반 화면용)
         self._db_err_ts      = 0.0   # 마지막 DB 에러 로그 시각 (스팸 방지)
         self._db_ok          = False  # DB 연결 성공 여부 (status 표시용, 네트워크 I/O 없이 읽음)
 
@@ -355,7 +358,7 @@ class DashboardMonitor:
             except ValueError: pass
 
     def get_raw_grid(self):
-        """가공 전 B2:AL44 원본 그리드. 틀(layout_ssf.json)과 인덱스가 1:1 대응."""
+        """가공 전 B2:AM44 원본 그리드. 틀(layout_ssf.json)과 인덱스가 1:1 대응."""
         with self._raw_lock:
             return self._raw_grid
 
@@ -677,8 +680,8 @@ class DashboardMonitor:
         raise RuntimeError(f"'{BOOK_NAME}' 파일이 Excel에서 열려있지 않음")
 
     def _read_full(self, ws):
-        # B2:AL44 단일 COM 호출 — 헤더·MM·IDX 전 영역 커버
-        bulk = ws.Range("B2:AL44").Value
+        # B2:AM44 단일 COM 호출 — 헤더·MM·IDX 전 영역 커버
+        bulk = ws.Range("B2:AM44").Value
 
         # 틀 기반 화면(ssf_mm_NEW)용 — 가공 전 원본 그리드를 그대로 보관한다.
         # build_layout.py 가 뜬 틀과 같은 범위라 [행][열] 인덱스가 그대로 맞는다.
@@ -699,17 +702,17 @@ class DashboardMonitor:
         def _fi(x):   # 정수(음수 가능)
             v = _valid(x)
             return int(round(v)) if v is not None else None
-        eval_latest = _f2(_cell(41, 36))   # AL43 = Outstanding Market Value(실시간)
-        book_latest = _f2(_cell(40, 36))   # AL42 = Outstanding Book Value(실시간)
-        # 종목 Basis/Spread(정수, AF열) + Ratio(소수, AG열) — Global MM 실시간 엑셀
-        hy_basis   = _fi(_cell(36, 30))    # AF38 = SK Hynix Basis
-        hy_bratio  = _fi(_cell(36, 31))    # AG38 = SK Hynix Basis Ratio
-        hy_spread  = _fi(_cell(40, 30))    # AF42 = SK Hynix Spread
-        hy_sratio  = _fi(_cell(40, 31))    # AG42 = SK Hynix Spread Ratio
-        sec_basis  = _fi(_cell(37, 30))    # AF39 = SEC Basis
-        sec_bratio = _fi(_cell(37, 31))    # AG39 = SEC Basis Ratio
-        sec_spread = _fi(_cell(41, 30))    # AF43 = SEC Spread
-        sec_sratio = _fi(_cell(41, 31))    # AG43 = SEC Spread Ratio
+        eval_latest = _f2(_cell(41, 37))   # AM43 = Outstanding Market Value(실시간)
+        book_latest = _f2(_cell(40, 37))   # AM42 = Outstanding Book Value(실시간)
+        # 종목 Basis/Spread(정수, AG열) + Ratio(소수, AH열) — Global MM 실시간 엑셀
+        hy_basis   = _fi(_cell(36, 31))    # AG38 = SK Hynix Basis
+        hy_bratio  = _fi(_cell(36, 32))    # AH38 = SK Hynix Basis Ratio
+        hy_spread  = _fi(_cell(40, 31))    # AG42 = SK Hynix Spread
+        hy_sratio  = _fi(_cell(40, 32))    # AH42 = SK Hynix Spread Ratio
+        sec_basis  = _fi(_cell(37, 31))    # AG39 = SEC Basis
+        sec_bratio = _fi(_cell(37, 32))    # AH39 = SEC Basis Ratio
+        sec_spread = _fi(_cell(41, 31))    # AG43 = SEC Spread
+        sec_sratio = _fi(_cell(41, 32))    # AH43 = SEC Spread Ratio
 
         # 최신값 유지 — 소스 셀이 일시적으로 비면(None) 직전 값 보존(세션 메모리, 전 클라이언트 공유)
         if not hasattr(self, "_last_quote"):
@@ -737,8 +740,9 @@ class DashboardMonitor:
             "ir":        _pct(bulk[0][4]),    # F2
             "exp1":      _date(bulk[0][7]),   # I2
             "exp2":      _date(bulk[1][7]),   # I3
-            "u2": _raw(bulk[0][19]), "v2": _raw(bulk[0][20]),  # U2, V2
-            "u3": _raw(bulk[1][19]), "v3": _raw(bulk[1][20]),  # U3, V3
+            "u2": _raw(bulk[0][20]), "v2": _raw(bulk[0][21]),  # V2, W2
+            "u3": _raw(bulk[1][20]), "v3": _raw(bulk[1][21]),  # V3, W3
+            #   2026-09-01 N열 신설로 U/V → V/W 로 밀렸다 (Delta Alert / Excel Updated)
             "eval_latest": eval_latest,       # AL43 — Outstanding Market Value(실시간)
             "book_latest": book_latest,       # AL42 — Outstanding Book Value(실시간)
             # 종목 Basis/Ratio/Spread/Ratio (실시간)
@@ -896,9 +900,9 @@ monitor = DashboardMonitor()
 
 # ── 단독 실행: 스냅샷 HTML 생성 ──────────────────────────────────────────
 
-_SPREAD_CIDX_SET = {20, 21, 23, 24}
+_SPREAD_CIDX_SET = {21, 22, 24, 25}
 # 굵은 세로선(오른쪽 테두리) 적용 컬럼
-_VLINE_CIDX = {1, 3, 4, 6, 7, 10, 11, 12, 13, 15, 17, 18, 19, 21, 22, 24}
+_VLINE_CIDX = {1, 3, 4, 6, 7, 10, 11, 13, 14, 16, 18, 19, 20, 22, 23, 25}
 
 def _spread_style_py(sp, last_price):
     """스냅샷용 spread 셀 인라인 스타일 반환."""
@@ -1158,7 +1162,7 @@ def generate_html_idx(out_path=None, open_browser=True, _data=None):
         sections = [s for s in _data["sections"] if s.get("raw")]
     else:
         _, ws    = monitor._get_xl_ws()
-        bulk     = ws.Range("B2:AL44").Value
+        bulk     = ws.Range("B2:AM44").Value
         sections = _read_idx2(bulk)
     now      = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
