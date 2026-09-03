@@ -23,10 +23,28 @@ except ImportError:
     HAS_CONNECTOR = False
 
 # ── 설정 ──────────────────────────────────────────────────────────────────────
-# IP 10.115.31.99 (DB 서버 PC): D:\mysql 직접 사용
-# 그 외 PC: D:\OneDrive\mysql (OneDrive 공유 경로)
-# D:\mysql\bin 이 있으면 DB 서버 PC, 없으면 OneDrive 경로 사용
-MYSQL_BIN  = r"D:\mysql\bin" if os.path.isdir(r"D:\mysql\bin") else r"D:\OneDrive\mysql\bin"
+# mysqld 위치는 PC 마다 다르다. **있는 것을 순서대로** 고른다.
+#   2026-09-01 서버 PC 교체 — 베이스가 D:\OneDrive → C:\server 로 바뀌었다.
+# 목록에 없는 곳에 깔았으면 환경변수로 알려주면 된다(코드 수정 불필요):
+#   set WEBMON_MYSQL_BIN=C:\어디\mysql\bin
+MYSQL_CANDIDATES = [
+    r"C:\server\mysql\bin",       # 새 서버 PC (2026-09-01~)
+    r"D:\mysql\bin",               # 옛 DB 서버 PC (10.115.31.99)
+    r"D:\OneDrive\mysql\bin",      # 개발 PC (OneDrive 공유 경로)
+]
+
+
+def _find_mysql_bin():
+    env = os.environ.get("WEBMON_MYSQL_BIN", "").strip()
+    if env:
+        return env
+    for path in MYSQL_CANDIDATES:
+        if os.path.isdir(path):
+            return path
+    return MYSQL_CANDIDATES[0]      # 못 찾아도 죽지 않게 — 쓸 때 에러가 뜬다
+
+
+MYSQL_BIN  = _find_mysql_bin()
 MYSQLD      = os.path.join(MYSQL_BIN, "mysqld.exe")
 MYSQLADMIN  = os.path.join(MYSQL_BIN, "mysqladmin.exe")
 

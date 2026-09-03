@@ -96,7 +96,8 @@ web_monitor/
 python serve.py
 
 # MySQL 수동 시작 (서비스 등록 불가 환경) — 프로젝트와 동등한 위치
-cd D:/OneDrive/mysql/bin && ./mysqld --console
+# 경로는 db_manager.MYSQL_CANDIDATES 참고. 다른 데면 WEBMON_MYSQL_BIN 로 지정
+cd C:/server/mysql/bin && ./mysqld --console   # 개발 PC 는 D:/OneDrive/mysql/bin
 
 # DB 초기화 (최초 1회, MySQL 실행 중이어야 함)
 python database_setting.py
