@@ -25,9 +25,15 @@ copy /Y "export_html.py"    "%DEST%" > nul
 copy /Y "copy_position.py"  "%DEST%" > nul
 copy /Y "build_layout.py"   "%DEST%" > nul
 copy /Y "view_log.bat"      "%DEST%" > nul
+copy /Y "start_mysql.bat"   "%DEST%" > nul
 copy /Y "chart.umd.js"      "%DEST%" > nul
 
 xcopy /Y /I /Q "templates" "%DEST%\templates"
+
+rem layout_*.json = build_layout.py »êÃâ¹°(Æ²). ÀÖÀ¸¸é °°ÀÌ ½Ç¾î º¸³½´Ù.
+rem  ¿¢¼¿ ¼­½ÄÀÌ ¹Ù²î¸é ¼­¹ö ÄÜ¼Ö¿¡¼­ t -> y ·Î ´Ù½Ã ¶ß¸é µÈ´Ù.
+if exist "layout_ssf.json" copy /Y "layout_ssf.json" "%DEST%" > nul
+if exist "layout_sso.json" copy /Y "layout_sso.json" "%DEST%" > nul
 rem archive ?ï¿½ë”??ë²ˆë“¤?ï¿½ì„œ ?ï¿½ì™¸ (?ï¿??ï¿½ì—??export/archive ???ï¿½ë™ ?ï¿½ì„±??
 rem static ?ï¿½ë”???ï¿½ê±°??(welcome/index.html ?ï¿½ê¸°ï¿??ì°¸ì¡°ï¿???ï¿½ìŒ)
 
