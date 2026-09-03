@@ -16,14 +16,30 @@ import _kind_store as ks
 
 
 def preview(n=15):
+    # 컬럼은 2026-08 에 영문으로 바뀌었다(disclosed_at, corp_name …).
+    # 옛 한글 이름도 남은 파일이 있을 수 있어 둘 다 받아준다.
     df, _ = ks.load_data()
     if df.empty:
         print("(CSV 비어있음)")
         return
-    cols = [c for c in ["공시일시", "회사명", "종목코드", "시장",
-                        "배당구분", "주당배당금_보통", "배당기준일"] if c in df.columns]
-    df = df.sort_values("공시일시", ascending=False)
-    print(df[cols].head(n).to_string(index=False))
+    want = [("disclosed_at",   "공시일시"),
+            ("corp_name",      "회사명"),
+            ("stock_code",     "종목코드"),
+            ("market",         "시장"),
+            ("dividend_class", "배당구분"),
+            ("dps_common",     "주당배당금_보통"),
+            ("record_date",    "배당기준일")]
+    cols, sort_by = [], None
+    for en, ko in want:
+        c = en if en in df.columns else (ko if ko in df.columns else None)
+        if c:
+            cols.append(c)
+            if sort_by is None:
+                sort_by = c
+    if not cols:
+        print("(표시할 컬럼을 못 찾음)")
+        return
+    print(df.sort_values(sort_by, ascending=False)[cols].head(n).to_string(index=False))
 
 
 if __name__ == "__main__":
