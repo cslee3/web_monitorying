@@ -405,7 +405,7 @@ if __name__ == "__main__":
 
     # ── 사용자 권한 부여 (필요할 때 주석 해제) ──────────────────────────────
     # user = "root"
-    # host = "10.115.31.108"                   # 접속 허용할 클라이언트 IP
+    # host = "10.115.31.107"                   # 접속 허용할 클라이언트 IP
     # cur.execute(f"CREATE USER IF NOT EXISTS '{user}'@'{host}' IDENTIFIED BY ''")
     # cur.execute(f"GRANT ALL PRIVILEGES ON *.* TO '{user}'@'{host}' WITH GRANT OPTION")
     # cur.execute("FLUSH PRIVILEGES")

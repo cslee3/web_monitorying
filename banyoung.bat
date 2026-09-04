@@ -26,6 +26,7 @@ copy /Y "copy_position.py"  "%DEST%" > nul
 copy /Y "build_layout.py"   "%DEST%" > nul
 copy /Y "view_log.bat"      "%DEST%" > nul
 copy /Y "start_mysql.bat"   "%DEST%" > nul
+copy /Y "unblock_excel.py"  "%DEST%" > nul
 copy /Y "chart.umd.js"      "%DEST%" > nul
 
 xcopy /Y /I /Q "templates" "%DEST%\templates"

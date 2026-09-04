@@ -49,3 +49,6 @@ ssf_history/
 # 배당 CSV 백업본 (재구축 전 스냅샷 — 로컬 보관용)
 dividend*/dividend_export.bak_*.csv
 dividend*/dividend_export.PREV_*.csv
+
+# Spyder 임시 스크립트 (untitled0.py 등) — 커밋 대상 아님
+untitled*.py
