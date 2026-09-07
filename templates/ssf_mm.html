@@ -68,7 +68,12 @@
        보여주는데, 그 선이 숨겨진 열 쪽에 정의돼 있으면 여기서 지워버리면
        화면에서 선이 통째로 사라진다(예: Sprd Score|MM Spread 사이의 Ask·Bid).
        테두리 2px 정도는 남지만 선을 잃는 것보다 낫다. */
+    /* 완전히 접는다. 테두리까지 없애야 폭이 0 이 된다 — 남기면 칸마다
+       1px 씩 먹어 경계가 두꺼워진다(Ask·Bid 연속 숨김에서 2px 이 됐다).
+       숨긴 열에 정의된 선은 build_layout 의 _transfer_hidden_borders 가
+       **이웃 열로 옮겨 두므로** 여기서 지워도 선을 잃지 않는다. */
     padding: 0 !important; font-size: 0 !important; overflow: hidden;
+    border-left-width: 0 !important; border-right-width: 0 !important;
   }
 </style>
 </head>

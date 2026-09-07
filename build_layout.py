@@ -353,9 +353,14 @@ def _read_conditions(ws, r1, c1, r2, c2, verbose=False):
                         pass
                 css = []
                 try:
-                    bg = _color(_rty(lambda: f.Interior.Color))
-                    if bg:
-                        css.append(f"background:{bg}")
+                    # 채우기를 **안 건드리는** 규칙인지 먼저 본다. 글자색만 바꾸는
+                    # 규칙인데도 FormatCondition.Interior.Color 는 0(=검정)을
+                    # 돌려준다 — 그대로 믿으면 음수 칸이 전부 까매진다.
+                    # (Range.Interior.Color 와 같은 거짓말. 2026-09-07 에 겪음)
+                    if _rty(lambda: f.Interior.ColorIndex) != _XL_NONE_COLORINDEX                             and int(_rty(lambda: f.Interior.Pattern)) != _XL_NONE_COLORINDEX:
+                        bg = _color(_rty(lambda: f.Interior.Color))
+                        if bg:
+                            css.append(f"background:{bg}")
                 except Exception:              # noqa: BLE001
                     pass
                 try:
@@ -823,6 +828,10 @@ def build(sheet=DEFAULT_SHEET, panes=None, out=DEFAULT_OUT,
         "palette": palette,                  # 구역들이 공유
         "panes": out_panes,
     }
+    moved = _transfer_hidden_borders(data)
+    if verbose and moved:
+        print(f"[layout] 숨긴 열 테두리 {moved}개를 이웃 열로 옮김")
+
     path = out if os.path.isabs(out) else os.path.join(BASE_DIR, out)
     with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
@@ -837,6 +846,70 @@ def build(sheet=DEFAULT_SHEET, panes=None, out=DEFAULT_OUT,
 def out_for(preset):
     """프리셋 이름 → 틀 파일 이름. 모르는 이름이면 그대로 파일명으로 본다."""
     return PRESETS.get(preset, {}).get("out", preset)
+
+
+def _transfer_hidden_borders(data):
+    """숨긴 열의 테두리를 이웃한 보이는 열로 옮긴다 (위 주석 참고).
+
+    화면은 숨긴 칸을 폭 0 으로 접는데, 테두리를 그대로 두면 칸마다 1px 씩
+    자리를 먹어 경계가 두꺼워진다. 그렇다고 지우면 그 열에만 정의된 선이
+    사라진다. 그래서 **이웃으로 넘기고** 숨긴 칸에서는 없앤다."""
+    palette = data["palette"]
+    pidx = {css: i for i, css in enumerate(palette)}
+
+    def sid(css):
+        if not css:
+            return -1
+        if css not in pidx:
+            pidx[css] = len(palette)
+            palette.append(css)
+        return pidx[css]
+
+    def parts(cell):
+        css = palette[cell["s"]] if cell["s"] >= 0 else ""
+        return [p for p in css.split("; ") if p]
+
+    def get(ps, side):
+        for p in ps:
+            if p.startswith(f"border-{side}:"):
+                return p
+        return None
+
+    def put(ps, side, decl):
+        ps = [p for p in ps if not p.startswith(f"border-{side}:")]
+        if decl:
+            ps.append(re.sub(r"^border-\w+:", f"border-{side}:", decl))
+        return ps
+
+    moved = 0
+    for pn in data["panes"]:
+        hide = pn.get("colhide") or []
+        if not any(hide):
+            continue
+        vis = [c for c in range(pn["cols"]) if not (c < len(hide) and hide[c])]
+        for r in range(pn["rows"]):
+            row = pn["cells"][r]
+            for c in range(pn["cols"]):
+                if not (c < len(hide) and hide[c]):
+                    continue
+                hp = parts(row[c])
+                left, right = get(hp, "left"), get(hp, "right")
+                prev = max((v for v in vis if v < c), default=None)
+                nxt  = min((v for v in vis if v > c), default=None)
+                if left and prev is not None:
+                    pp = parts(row[prev])
+                    if not get(pp, "right"):
+                        row[prev]["s"] = sid("; ".join(put(pp, "right", left)))
+                        moved += 1
+                if right and nxt is not None:
+                    np_ = parts(row[nxt])
+                    if not get(np_, "left"):
+                        row[nxt]["s"] = sid("; ".join(put(np_, "left", right)))
+                        moved += 1
+                # 숨긴 칸에서는 테두리를 없앤다 — 폭 0 으로 완전히 접히게
+                hp = [p for p in hp if not p.startswith("border-")]
+                row[c]["s"] = sid("; ".join(hp))
+    return moved
 
 
 def load(out=DEFAULT_OUT):
