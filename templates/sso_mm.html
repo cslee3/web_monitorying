@@ -2,42 +2,85 @@
 <html lang="ko">
 <head>
 <meta charset="UTF-8"/>
-<title>SSO MM Dashboard</title>
+<title>SSO MM</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { font-family: 'Segoe UI', sans-serif; font-size: 12px; background: #fff; }
+  html, body { height: 100%; }
+  body { font-family: 'Segoe UI', sans-serif; font-size: 11.9px; background: #fff;
+         display: flex; flex-direction: column; overflow: hidden; }
 
-  /* ── info-bar ─────────────────────────────────────────── */
-  .info-bar {
-    display: flex; align-items: center; gap: 20px;
-    padding: 5px 10px; background: #eef2f6; border-bottom: 1px solid #d0d8e0;
-    position: sticky; top: 33px; z-index: 20;
-  }
-  .dot { width:8px; height:8px; border-radius:50%; background:#ccc;
-         display:inline-block; margin-right:6px; transition:background .2s; }
-  .dot.live  { background: #2ecc71; }
+  /* ── 상단 탭바 (다른 화면과 동일) ── */
+  .db-tabs { display: flex; gap: 2px; background: #15315c; padding: 0 10px; flex-shrink: 0; }
+  .db-tabs .tab { padding: 7px 22px; color: #a8c4e8; font-family: 'Oswald','Segoe UI',sans-serif;
+                  font-size: 13px; letter-spacing: 1px; text-transform: uppercase;
+                  cursor: pointer; border-bottom: 3px solid transparent; text-decoration: none; }
+  .db-tabs .tab:hover { color: #fff; }
+  .db-tabs .tab.active { color: #fff; border-bottom-color: #f0c040; background: rgba(255,255,255,0.06); }
+
+  .info-bar { display: flex; align-items: center; gap: 16px; padding: 5px 10px;
+              background: #eef2f6; border-bottom: 1px solid #d0d8e0; flex-wrap: wrap; flex-shrink: 0; }
+  .info-bar .item { font-size: 11px; }
+  .info-bar .frame-note { margin-left: auto; color: #7a8a99; }
+  .info-bar .item b { font-weight: bold; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #ccc;
+         display: inline-block; margin-right: 6px; }
+  .dot.live { background: #2ecc71; }
   .dot.error { background: #e74c3c; }
-  .updated { margin-left: auto; color: #888; font-size: 11px; }
+  .updated { color: #222; font-size: 14px; font-weight: bold; }
 
-  /* ── 공통 테이블 ──────────────────────────────────────── */
-  .tbl-wrap { overflow: auto; }
-  table { border-collapse: collapse; white-space: nowrap; outline: 1px solid #000; outline-offset: -1px; }
-  thead th {
-    background: #DEE7ED; color: #000; font-weight: bold; padding: 4px 8px;
-    font-size: 11px; text-align: center; border: 1px solid #b6c2cc; border-bottom: 1px solid #000;
-    position: sticky; top: 0; z-index: 5;
+  #status { padding: 40px; text-align: center; color: #888; font-size: 14px; }
+  #status.err { color: #c0392b; }
+
+  /* zoom = 화면 배율. 0.9 = 90%. 이 숫자만 바꾸면 된다.
+     글꼴과 열 너비가 같이 줄어야 엑셀 비율이 안 깨지므로 zoom 을 쓴다
+     (transform: scale() 은 자리를 안 줄여 여백·스크롤이 어긋난다).
+     틀(layout_*.json)은 다시 뜰 필요 없다. */
+  .grid-wrap { overflow: auto; flex: 1; min-height: 0; padding: 4px; zoom: 0.9; }
+  /* 마스터 표 + 월물 표를 한 줄에 나란히 (기존 SSO MM 의 .sum-row 와 같은 배치) */
+  /* 창이 좁으면 월물 표가 아래로 내려간다 (기존 .sum-row 와 같은 동작).
+     안 그러면 잘려서 안 보인다. */
+  .top-row { display: flex; flex-direction: row; align-items: flex-start;
+             gap: 14px; flex-wrap: wrap; }
+
+  /* 구역(pane) 배치는 틀이 정한다 — row=나란히, column=위아래로 */
+  .panes { display: flex; flex-direction: row; align-items: flex-start; gap: 12px; }
+  .panes.column { flex-direction: column; align-items: flex-start; gap: 10px; }
+  .pane  { flex: none; }
+  .pane .cap { font-size: 10px; color: #777; margin: 2px 0 0 2px; }
+  /* 너비를 틀(엑셀 열 너비)이 정하므로 fixed. auto 면 내용이 열을 밀어낸다. */
+  table.grid { border-collapse: collapse; table-layout: fixed; }
+  table.grid td {
+    border: 1px solid var(--gridline, #d0d7de); padding: 2px 5px; font-size: 11.9px;
+    overflow: hidden;
+    /* 엑셀 셀 안 줄바꿈(Alt+Enter)을 그대로 살린다.
+       예: 'Amount
+(Mil KRW)' — nowrap 이면 공백으로 뭉개진다.
+       pre 는 줄바꿈만 지키고 그 외에는 줄을 안 바꾸므로 표가 안 흐트러진다. */
+    white-space: pre;
+    vertical-align: bottom;      /* 엑셀 표 헤더 기본. 다른 값은 틀에서 덮어씀 */
   }
-  td { padding: 2px 8px; border: 1px solid #e0e0e0; font-size: 12px; }
-  tr:hover td { background: #fffde7 !important; }
 
-  /* ── 요약 섹션 ────────────────────────────────────────── */
-  #summarySection { padding: 8px 10px 0; }
+  /* 커서 올린 행 전체를 노랗게 (기존 화면과 같은 #fffde7).
+     틀과 조건부 서식이 배경을 **인라인**으로 넣으므로 !important 라야 이긴다. */
+  table.grid tr:hover td { background: #fffde7 !important; }
+  /* 엑셀에서 숨긴 열 — 자리(인덱스)는 남기고 폭만 없앤다.
+     행/열을 아예 빼버리면 조건부 서식의 좌표가 어긋난다. */
+  table.grid td.hidecol {
+    /* 폭만 없애고 **테두리는 남긴다.** 엑셀은 열을 숨겨도 그 경계선을 그대로
+       보여주는데, 그 선이 숨겨진 열 쪽에 정의돼 있으면 여기서 지워버리면
+       화면에서 선이 통째로 사라진다(예: Sprd Score|MM Spread 사이의 Ask·Bid).
+       테두리 2px 정도는 남지만 선을 잃는 것보다 낫다. */
+    padding: 0 !important; font-size: 0 !important; overflow: hidden;
+  }
 
-  /* ── 종목 버튼 바 ─────────────────────────────────────── */
+  /* ── 종목 버튼 바 (기존 SSO MM 과 같은 모양) ───────────────────────
+     고른 종목의 행 구간만 남기고 나머지를 접는다. 기존 화면처럼 별도
+     상세 패널을 그리지 않는다 — 종목 덩어리가 이미 다 그려져 있으니까. */
   #btnBar {
-    display: flex; flex-wrap: wrap; gap: 6px;
-    padding: 8px 10px; border-top: 1px solid #e0e0e0;
-    border-bottom: 2px solid #d0d8e0; background: #f7f9fc;
+    display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+    padding: 6px 2px; margin: 2px 0;
+    border-top: 1px solid #e0e0e0; border-bottom: 2px solid #d0d8e0;
+    background: #f7f9fc;
   }
   .stock-btn {
     padding: 4px 14px; font-size: 12px; cursor: pointer;
@@ -46,49 +89,14 @@
   }
   .stock-btn:hover  { background: #e3f2fd; border-color: #90caf9; }
   .stock-btn.active { background: #1565c0; color: #fff; border-color: #1565c0; }
+  #btnBar .hint { font-size: 10px; color: #7a8a99; margin-left: 4px; }
 
-  /* ── 상세 패널 ────────────────────────────────────────── */
-  #detailPanel { display: none; padding: 10px 10px 20px; }
-
-  #detailHeader {
-    display: flex; align-items: center; gap: 10px;
-    padding-bottom: 6px; margin-bottom: 8px;
-    border-bottom: 2px solid #202123;
-  }
-  #detailTitle { font-size: 13px; font-weight: bold; }
-  #detailClose {
-    margin-left: auto; padding: 2px 10px; font-size: 11px;
-    border: 1px solid #bbb; border-radius: 3px;
-    background: #fff; cursor: pointer;
-  }
-  #detailClose:hover { background: #fee2e2; border-color: #f87171; }
-
-  #detailTblWrap { max-height: 600px; overflow: auto; }
-  #detailTblWrap thead th { top: 0; }
-
-  /* 행 타입별 스타일 */
-  tr.row-summary td { background: #e8eaf6; font-weight: bold; }
-  tr.row-summary:hover td { background: #c5cae9 !important; }
-  tr.row-futures td { background: #f3f4f6; color: #555; }
-  tr.row-futures:hover td { background: #fffde7 !important; }
-  tr.row-atm td { background: #fff9c4; font-weight: bold; }
-  tr.row-atm:hover td { background: #fffde7 !important; }
-
-  #status { padding: 40px; text-align: center; color: #888; font-size: 14px; }
-
-  /* ── 상단 탭바 (대시보드와 일관) ── */
-  .db-tabs { display: flex; gap: 2px; background: #15315c; padding: 0 10px; flex-shrink: 0;
-             position: sticky; top: 0; z-index: 30; }
-  .db-tabs .tab { padding: 7px 22px; color: #a8c4e8; font-family: 'Oswald','Segoe UI',sans-serif; font-size: 13px;
-                  letter-spacing: 1px; text-transform: uppercase; cursor: pointer; border-bottom: 3px solid transparent; text-decoration: none; }
-  .db-tabs .tab:hover { color: #fff; }
-  .db-tabs .tab.active { color: #fff; border-bottom-color: #f0c040; background: rgba(255,255,255,0.06); }
-
-  /* ── 월물별 그릭 표 (요약표 오른쪽) ───────────────────────────── */
-  .sum-row { display: flex; align-items: flex-start; gap: 14px; flex-wrap: wrap; }
-  #monthSection .hdr {
-    display: flex; align-items: center; gap: 6px; margin: 0 0 3px 2px;
-  }
+  /* ── 월물별 그릭 표 ─────────────────────────────────────────────────
+     이 표만은 틀에서 나오지 않는다. 엑셀 어느 범위에도 없고, 파이썬이
+     Position 시트를 만기별로 집계해 만든 값이기 때문이다(reader_sso).
+     상단 도표의 Delta 가 만기를 무시하고 합산되는 문제 때문에 생겼다. */
+  #monthSection { flex: none; margin: 0; }
+  #monthSection .hdr { display: flex; align-items: center; gap: 6px; margin: 0 0 3px 0; }
   #monthSection .hdr .ttl { font-size: 11px; font-weight: bold; color: #15315c; }
   #monthSection .hdr .exp { font-size: 10px; color: #777; }
   #monthSection button {
@@ -97,12 +105,15 @@
   }
   #monthSection button.active { background: #202123; color: #fff; border-color: #202123; }
   /* 열 너비 고정 — 값 자릿수에 따라 표가 넓어지면 창이 좁을 때 아래로 밀린다 */
-  #monthTable { table-layout: fixed; width: 340px; }
+  #monthTable { table-layout: fixed; width: 340px; border-collapse: collapse; }
+  #monthTable th, #monthTable td {
+    border: 1px solid #d0d7de; padding: 2px 5px; font-size: 11.9px; text-align: right;
+  }
+  #monthTable th { background: #dee7ed; font-weight: bold; text-align: center; }
   #monthTable th:nth-child(1), #monthTable td:nth-child(1) { width: 92px; }
   #monthTable th:nth-child(2), #monthTable td:nth-child(2) { width: 62px; }
   #monthTable th:nth-child(3), #monthTable td:nth-child(3) { width: 62px; }
   #monthTable th:nth-child(4), #monthTable td:nth-child(4) { width: 124px; }
-  #monthSection { flex: none; }
   #monthTable td.neg { color: #0000ff; }
   #monthTable td.pos { color: #ff0000; }
 </style>
@@ -114,31 +125,18 @@
   <a class="tab" href="ssf_mm.html">SSF MM</a>
   <a class="tab active" href="sso_mm.html">SSO MM</a>
   <a class="tab" href="dividend.html">Dividend</a>
-  <a class="tab" href="ssf_mm_NEW.html">SSF MM NEW</a>
-  <a class="tab" href="sso_mm_NEW.html">SSO MM NEW</a>
 </div>
 
 <div class="info-bar" id="infoBar" style="display:none">
   <span class="dot" id="liveDot"></span>
   <div style="font-size:11px; font-weight:bold;">SSO MM</div>
   <div class="updated">Updated: <span id="hUpdated">-</span></div>
-  <span id="monState" style="font-size:11px;color:#2ecc71;font-weight:bold;">● 실행중</span>
+  <div class="item frame-note">틀 <b id="hFrame">-</b> · <b id="hBuilt">-</b></div>
 </div>
 
-<div id="status">데이터 로딩 중...</div>
-
-<!-- 요약 테이블 + 월물별 그릭 표 -->
-<div class="sum-row">
-  <div id="summarySection" style="display:none">
-    <div class="tbl-wrap">
-      <table>
-        <thead id="thead"></thead>
-        <tbody id="tbody"></tbody>
-      </table>
-    </div>
-  </div>
-
-  <!-- 월물별 Delta/Gamma/Theo PnL — 버튼으로 근월/차월 전환 -->
+<div id="status">틀을 불러오는 중...</div>
+<div class="grid-wrap" id="gridWrap" style="display:none">
+  <!-- 월물별 Delta/Gamma/Theo PnL — 버튼으로 Expiry1/Expiry2 전환, 같은 버튼 재클릭 시 접힘 -->
   <div id="monthSection" style="display:none">
     <div class="hdr">
       <span class="ttl">월물별</span>
@@ -146,170 +144,524 @@
       <button id="btnFar" onclick="setMonth('far')">Expiry2</button>
       <span class="exp" id="monthExp"></span>
     </div>
-    <div class="tbl-wrap" id="monthBody">
+    <div id="monthBody">
       <table id="monthTable">
         <thead id="mthead"></thead>
         <tbody id="mtbody"></tbody>
       </table>
     </div>
   </div>
-</div>
-
-<!-- 종목 선택 버튼 (summary rows에서 동적 생성) -->
-<div id="btnBar" style="display:none"></div>
-
-<!-- 상세 패널 -->
-<div id="detailPanel">
-  <div id="detailHeader">
-    <div id="detailTitle"></div>
-    <button id="detailClose" onclick="closeDetail()">✕ 닫기</button>
-  </div>
-  <div class="tbl-wrap" id="detailTblWrap"></div>
+  <!-- 종목 선택 (마스터 표의 종목에서 만든다). buildGrid 가 종목 덩어리 바로
+       앞으로 옮겨 놓는다. -->
+  <div id="btnBar" style="display:none"></div>
+  <div class="panes" id="panes"></div>
 </div>
 
 <script>
-/* ── 상태 ─────────────────────────────────────────────────────────── */
-const CS_CIDX    = new Set([9, 11]);  // Theo PnL, MTM PnL (Opt Score 신설로 밀림)
+/* ────────────────────────────────────────────────────────────────────────
+   틀(layout) 기반 렌더링
 
-function setMonState(running) {
-  const dot   = document.getElementById("liveDot");
-  const state = document.getElementById("monState");
-  if (running) {
-    if (state) { state.textContent = "● 실행중"; state.style.color = "#2ecc71"; }
-  } else {
-    if (dot)   { dot.className = "dot"; }
-    if (state) { state.textContent = "● 중지"; state.style.color = "#e74c3c"; }
+   기존 SSF MM 화면은 파이썬이 컬럼·서식을 정해 내려주지만, 이 화면은 반대다.
+     · 틀   = 엑셀 서식을 그대로 뜬 것 (build_layout.py sso → layout_sso.json)
+              헤더 문자열·병합·배경/글자색·굵기·정렬·표시형식
+     · 값   = 리더가 0.05초마다 읽는 **가공 전 원본 그리드** (/api/sso/raw)
+   틀은 다시 뜨기 전까지 고정이므로 한 번만 받아 표를 짜고, 이후에는
+   값만 갈아 끼운다. 표를 다시 만들지 않으니 스크롤 위치도 안 튄다.
+   ──────────────────────────────────────────────────────────────────────── */
+
+const POLL_MS = 1000;          // 값 갱신 주기
+let layout = null;             // 틀 (구역 여러 개)
+let panes  = [];               // [{def, cellEl[][], prevVal[][]}]
+let layoutBuilt = null;        // 틀 파일 수정시각 — 바뀌면 틀을 다시 받는다
+
+/* ── 엑셀 표시형식 → 화면 문자열 ─────────────────────────────────────────
+   엑셀 서식을 전부 흉내내지는 않는다. 실제로 쓰는 몇 가지만 처리하고
+   나머지는 값을 그대로 보여준다(틀을 다시 뜨면 반영된다).           */
+function fmtCell(v, nf) {
+  if (v === "" || v === null || v === undefined) return { t: "", c: "" };
+  if (typeof v !== "number") return { t: String(v), c: "" };
+
+  // Excel 오류값(CVErr) 은 -2,147,500,000 ~ -2,146,000,000 대역으로 온다
+  if (v <= -2146000000 && v >= -2147500000) return { t: "", c: "" };
+
+  // 표시형식은 최대 4구역: 양수;음수;0;문자
+  //   회계서식 '_-* #,##0_-;-* #,##0_-;_-* "-"_-;_-@_-' 의 셋째 구역이
+  //   0 을 '-' 로 보이게 한다. 구역을 안 나누면 화면엔 '0' 이 찍힌다.
+  //   등락률 '[빨강]"+"0.00%" ";[파랑]"-"0.00%" ";0.00%" "' 처럼
+  //   구역마다 색과 접두부호가 따로 붙는 것도 여기서 살린다.
+  // 서식이 아예 없으면(General) 구역을 따질 게 없다. 여기서 갈라두지 않으면
+  // 빈 구역("")을 '글자만 있는 구역' 으로 오인해 값이 통째로 사라진다.
+  const nfs = String(nf || "").trim();
+  if (!nfs || /^(G\/표준|General)$/i.test(nfs)) {
+    return { t: Number.isInteger(v) ? v.toLocaleString()
+                                    : String(Math.round(v * 100) / 100), c: "" };
   }
+
+  const secs = splitFormat(nfs);
+  let f, signInFormat = false;
+  if (v === 0)     f = secs[2] !== undefined ? secs[2] : secs[0];
+  else if (v < 0) {
+    if (secs[1] !== undefined) { f = secs[1]; signInFormat = true; }
+    else                         f = secs[0];
+  } else           f = secs[0];
+
+  const color = fmtColor(f);
+  const lit   = literalOnly(f);          // 숫자 자리 없이 글자만 있는 구역
+  if (lit !== null) return { t: lit, c: color };   // 예) 0 → '-'
+
+  // 색 지정 [..] · 자리맞춤 _x/*x 는 버리고, 따옴표 안 글자는 살린다
+  const clean = f.replace(/\[[^\]]*\]/g, "")
+                 .replace(/[_*]./g, "")
+                 .replace(/"([^"]*)"/g, "$1");
+
+  const num = clean.match(/[#0][#0,.]*/);            // 숫자 자리 덩어리
+  if (!num) return { t: clean, c: color };
+  const pre  = clean.slice(0, num.index);            // 예) '+', '-', '₩'
+  const post = clean.slice(num.index + num[0].length);  // 예) '%', ' ', '원'
+
+  let n = signInFormat ? Math.abs(v) : v;   // 음수구역이 부호를 갖고 있으면 절대값
+  if (clean.includes("%")) n *= 100;
+  const dec  = decimals(clean);
+  const body = clean.includes(",")
+    ? Number(n.toFixed(dec)).toLocaleString(undefined,
+        { minimumFractionDigits: dec, maximumFractionDigits: dec })
+    : n.toFixed(dec);
+
+  return { t: pre + body + post, c: color };
 }
 
-let numCidx      = new Set();
-let colOrder     = [];
-let es           = null;
-let wasError     = false;
-let selectedCode = null;
-let fullData     = null;
-let detailTimer  = null;
-
-/* ── 초기 로드 ────────────────────────────────────────────────────── */
-async function loadFull() {
-  try {
-    const res = await fetch("/api/sso");
-    if (!res.ok) { setTimeout(loadFull, 2000); return; }
-    const d = await res.json();
-    if (d.error) { setTimeout(loadFull, 2000); return; }
-    fullData = d;
-    buildTable(d);
-    buildButtons(d);
-    if (d.months) { monthData = d.months; renderMonth(); }
-    connectStream();
-    // 첫 번째 종목 자동 선택
-    const firstCode = (d.rows[0]?.["0"] || {}).v;
-    if (firstCode) selectStock(firstCode);
-  } catch(e) {
-    document.getElementById("status").textContent = "서버 연결 실패, 재시도 중...";
-    setTimeout(loadFull, 2000);
+/* 표시형식을 구역으로 나눈다. 따옴표 안의 ';' 는 구분자가 아니다. */
+function splitFormat(nf) {
+  const out = []; let cur = "", q = false;
+  for (const ch of nf) {
+    if (ch === '"') { q = !q; cur += ch; }
+    else if (ch === ";" && !q) { out.push(cur); cur = ""; }
+    else cur += ch;
   }
+  out.push(cur);
+  return out;
 }
 
-/* ── 요약 테이블 ──────────────────────────────────────────────────── */
-function buildTable(d) {
-  colOrder = d.cols.map(([cidx, hdr]) => ({ cidx, hdr }));
-  numCidx  = new Set(d.num_cidx);
-  document.getElementById("hUpdated").textContent = d.updated;
+/* 표시형식의 색 지정 — 한글 엑셀은 [빨강], 영문은 [Red] */
+const _NF_COLORS = {
+  "빨강": "#ff0000", "red": "#ff0000", "파랑": "#0000ff", "blue": "#0000ff",
+  "녹색": "#008000", "green": "#008000", "노랑": "#ffd700", "yellow": "#ffd700",
+  "자홍": "#ff00ff", "magenta": "#ff00ff", "청록": "#00b0f0", "cyan": "#00b0f0",
+  "흰색": "#ffffff", "white": "#ffffff", "검정": "#000000", "black": "#000000",
+};
+function fmtColor(f) {
+  const m = String(f || "").match(/\[([^\]]+)\]/);
+  if (!m) return "";
+  return _NF_COLORS[m[1].trim().toLowerCase()] || "";
+}
 
-  document.getElementById("thead").innerHTML =
-    "<tr>" + colOrder.map(c => `<th>${c.hdr}</th>`).join("") + "</tr>";
+/* 숫자 자리(#0)가 없고 글자만 있는 구역이면 그 글자를 돌려준다. 아니면 null */
+function literalOnly(f) {
+  if (f === undefined || f === null) return null;
+  const body = f.replace(/\[[^\]]*\]/g, "").replace(/[_*]./g, "");
+  if (/[#0]/.test(body)) return null;
+  const m = body.match(/"([^"]*)"/);
+  if (m) return m[1];
+  const t = body.trim();
+  return t === "" ? "" : t;
+}
 
-  let html = "";
-  for (let ri = 0; ri < d.rows.length; ri++) {
-    html += `<tr id="r-${ri}">`;
-    for (const { cidx } of colOrder) {
-      const cell = d.rows[ri][String(cidx)] || { v: "", color: "" };
-      html += makeTd(ri, cidx, cell);
+function decimals(f) {
+  return ((f.split(".")[1] || "").match(/[0#]/g) || []).length;
+}
+
+/* ── 조건부 서식 재현 ────────────────────────────────────────────────────
+   엑셀의 빨강/파랑 그라디언트·노란 강조는 **값에 따라 바뀌므로** 틀에 색을
+   박아둘 수 없다. 그래서 틀에는 **규칙**만 담고(conds), 색은 여기서 값으로
+   계산한다. 엑셀에서 규칙을 바꾸고 틀만 다시 뜨면 화면도 따라온다.
+   재현 대상: 색조(3)·셀값(1)·수식(2, '=<셀> <비교> <숫자>' 형태만).
+   데이터막대·아이콘셋은 아직 미지원.       */
+
+function _inBox(r, c, areas) {
+  for (const [r1, c1, r2, c2] of areas || []) {
+    if (r >= r1 && r <= r2 && c >= c1 && c <= c2) return true;
+  }
+  return false;
+}
+
+function _hex2rgb(h) {
+  return [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+}
+function _mix(a, b, t) {
+  const A = _hex2rgb(a), B = _hex2rgb(b);
+  const v = A.map((x, i) => Math.round(x + (B[i] - x) * t));
+  return `rgb(${v[0]},${v[1]},${v[2]})`;
+}
+
+/* 색조 기준점 → 실제 경계값.
+   Type 1=최소, 2=최대, 0=숫자, 3=백분율, 4=수식, 5=백분위 */
+function _stopValue(st, vals) {
+  if (st.t === 1) return Math.min(...vals);
+  if (st.t === 2) return Math.max(...vals);
+  if (st.t === 0) return Number(st.v);
+  const lo = Math.min(...vals), hi = Math.max(...vals);
+  if (st.t === 3) return lo + (hi - lo) * (Number(st.v) / 100);
+  if (st.t === 5) {                       // 백분위
+    const s = [...vals].sort((a, b) => a - b);
+    const i = (s.length - 1) * (Number(st.v) / 100);
+    return s[Math.floor(i)] + (s[Math.ceil(i)] - s[Math.floor(i)]) * (i - Math.floor(i));
+  }
+  return Number(st.v);                    // 수식 등은 값 그대로 시도
+}
+
+function colorScaleFor(v, stops, vals) {
+  if (!vals.length || typeof v !== "number") return "";
+  const pts = stops.map(st => ({ v: _stopValue(st, vals), c: st.c }))
+                   .sort((a, b) => a.v - b.v);
+  if (v <= pts[0].v) return _mix(pts[0].c, pts[0].c, 0);
+  const last = pts[pts.length - 1];
+  if (v >= last.v) return _mix(last.c, last.c, 0);
+  for (let i = 0; i < pts.length - 1; i++) {
+    if (v >= pts[i].v && v <= pts[i + 1].v) {
+      const span = pts[i + 1].v - pts[i].v;
+      return _mix(pts[i].c, pts[i + 1].c, span ? (v - pts[i].v) / span : 0);
     }
-    html += "</tr>";
   }
-  document.getElementById("tbody").innerHTML = html;
-
-  document.getElementById("status").style.display          = "none";
-  document.getElementById("infoBar").style.display         = "flex";
-  document.getElementById("summarySection").style.display  = "block";
-  document.getElementById("btnBar").style.display          = "flex";
+  return "";
 }
 
-function makeTd(ri, cidx, cell) {
-  const align  = numCidx.has(cidx) ? "right" : "left";
-  const styles = [`text-align:${align}`];
-  if (CS_CIDX.has(cidx) && cell.bg) styles.push(`background:${cell.bg}`);
-  return `<td id="c-${ri}-${cidx}" style="${styles.join(";")}">${cell.v}</td>`;
+/* 셀값 규칙 — 엑셀 수식 문자열('=1000')에서 숫자만 뽑아 비교 */
+function _num(f) { const n = parseFloat(String(f).replace(/^=/, "")); return isNaN(n) ? null : n; }
+
+function cellValueHit(v, rule) {
+  if (typeof v !== "number") return false;
+  const a = _num(rule.f1), b = _num(rule.f2);
+  switch (rule.op) {
+    case "greater":      return a !== null && v >  a;
+    case "less":         return a !== null && v <  a;
+    case "greaterEqual": return a !== null && v >= a;
+    case "lessEqual":    return a !== null && v <= a;
+    case "equal":        return a !== null && v === a;
+    case "notEqual":     return a !== null && v !== a;
+    case "between":      return a !== null && b !== null && v >= Math.min(a,b) && v <= Math.max(a,b);
+    case "notBetween":   return a !== null && b !== null && (v < Math.min(a,b) || v > Math.max(a,b));
+    default:             return false;
+  }
 }
 
-/* ── 버튼 (summary rows에서 동적 생성) ───────────────────────────── */
-function buildButtons(d) {
-  const bar = document.getElementById("btnBar");
-  bar.innerHTML = "";
-  d.rows.forEach(row => {
-    const code = (row["0"] || {}).v || "";
-    const name = (row["1"] || {}).v || code;
-    if (!code) return;
-    const btn = document.createElement("button");
-    btn.className   = "stock-btn";
-    btn.id          = `btn-${code}`;
-    btn.textContent = name;
-    btn.onclick     = () => selectStock(code);
-    bar.appendChild(btn);
-  });
-}
-
-/* ── SSE ──────────────────────────────────────────────────────────── */
-let lastMsgTs = Date.now();
-let sseWatchdogId = null;
-function connectStream() {
-  if (es) es.close();
-  lastMsgTs = Date.now();
-  es = new EventSource("/api/sso/stream");
-
-  es.onopen = () => {
-    lastMsgTs = Date.now();
-    document.getElementById("liveDot").className = "dot";
-    if (wasError) {
-      wasError = false;
-      fetch("/api/sso").then(r => r.ok ? r.json() : null)
-        .then(d => { if (d && !d.error) { fullData = d; buildTable(d); buildButtons(d);
-                       if (d.months) { monthData = d.months; renderMonth(); } } }).catch(() => {});
+/* 틀에서 온 원래 서식으로 되돌린다.
+   조건부 서식은 값에 따라 붙었다 떨어지는데, 떨어질 때 지워주지 않으면
+   한 번 빨개진 칸이 계속 빨간 채로 남는다.                              */
+function resetStyles(P) {
+  for (let r = 0; r < P.def.rows; r++) {
+    for (let c = 0; c < P.def.cols; c++) {
+      const td = P.cellEl[r] && P.cellEl[r][c];
+      if (!td) continue;
+      td.style.cssText = (td.dataset.base || "") + (P.valCss[r][c] || "");
     }
-  };
+  }
+}
 
-  es.onmessage = e => {
-    lastMsgTs = Date.now();
-    const d = JSON.parse(e.data);
-    if (d.type === "connected") { setMonState(d.running); return; }
-    if (d.type === "monitor_paused")  { setMonState(false); return; }
-    if (d.type === "monitor_resumed") { setMonState(true);  return; }
-    if (d.months) { monthData = d.months; renderMonth(); }
-    applyChanges(d.cells, d.updated);
-  };
+/* ── 수식(xlExpression) 규칙 ─────────────────────────────────────────────
+   엑셀 수식을 다 흉내낼 수는 없다. 이 통합문서가 실제로 쓰는 형태
+   **'=<셀참조> <비교> <숫자>'** 만 해석한다(틀의 32개 규칙 전부 이 모양).
+   참조는 규칙 적용범위의 좌상단 기준 상대참조라, 칸마다 그만큼 밀어서 읽는다. */
+function _colNum(s) {
+  let n = 0;
+  for (const ch of s.toUpperCase()) n = n * 26 + (ch.charCodeAt(0) - 64);
+  return n;
+}
 
-  es.onerror = () => {
-    document.getElementById("liveDot").className = "dot error";
-    wasError = true;
-  };
+/* 구역의 엑셀 좌상단 (예: "B5:AC44" → [5, 2]) */
+function _paneTopLeft(pn) {
+  if (!pn._tl) {
+    const m = /^\$?([A-Za-z]+)\$?(\d+)\s*:/.exec(pn.range || "");
+    pn._tl = m ? [parseInt(m[2], 10), _colNum(m[1])] : [1, 1];
+  }
+  return pn._tl;
+}
 
-  // 무신호 12초↑면 연결 죽은 것 → 자동 재연결
-  if (!sseWatchdogId) {
-    sseWatchdogId = setInterval(() => {
-      if (Date.now() - lastMsgTs > 12000) {
-        document.getElementById("liveDot").className = "dot error";
-        wasError = true;
-        connectStream();
+/* '=AA43 > 0' → {row, col, op, num}. 해석 못 하면 null (그 규칙은 안 그린다) */
+function parseExprRule(rule) {
+  if (rule._expr !== undefined) return rule._expr;
+  const m = /^=\s*\$?([A-Za-z]{1,3})\$?(\d+)\s*(<=|>=|<>|<|>|=)\s*(-?[\d.]+)\s*$/
+              .exec(String(rule.f1 || "").trim());
+  rule._expr = m ? { col: _colNum(m[1]), row: parseInt(m[2], 10),
+                     op: m[3], num: parseFloat(m[4]) } : null;
+  return rule._expr;
+}
+
+function exprHit(P, rule, r, c) {
+  const e = parseExprRule(rule);
+  if (!e) return false;
+  const box = (rule.areas || [])[0] || [0, 0, 0, 0];   // 적용범위 좌상단 = 수식 기준점
+  const [pr, pc] = _paneTopLeft(P.def);
+  // 상대참조: 이 칸이 기준점에서 밀린 만큼 참조도 민다
+  const rr = (e.row - pr) + (r - box[0]);
+  const cc = (e.col - pc) + (c - box[1]);
+  if (rr < 0 || cc < 0 || rr >= P.def.rows || cc >= P.def.cols) return false;
+  const v = P.curVal[rr] && P.curVal[rr][cc];
+  if (typeof v !== "number") return false;
+  if (v <= -2146000000 && v >= -2147500000) return false;   // Excel 오류값
+  switch (e.op) {
+    case ">":  return v >  e.num;
+    case "<":  return v <  e.num;
+    case ">=": return v >= e.num;
+    case "<=": return v <= e.num;
+    case "=":  return v === e.num;
+    case "<>": return v !== e.num;
+    default:   return false;
+  }
+}
+
+/* 한 구역의 모든 칸에 조건부 서식을 적용한다. 값이 바뀔 때마다 다시 계산. */
+function applyConds(P, getVal) {
+  const conds = P.def.conds || [];
+  if (!conds.length) return;
+  for (const rule of conds) {
+    if (rule.unsupported) continue;
+    // 이 규칙이 걸린 칸들을 모은다
+    const cells = [];
+    for (let r = 0; r < P.def.rows; r++) {
+      for (let c = 0; c < P.def.cols; c++) {
+        if (_inBox(r, c, rule.areas) && P.cellEl[r] && P.cellEl[r][c]) {
+          cells.push([r, c, getVal(r, c)]);
+        }
       }
-    }, 4000);
+    }
+    if (rule.type === 3) {                       // 색조
+      const nums = cells.map(x => x[2]).filter(v => typeof v === "number");
+      for (const [r, c, v] of cells) {
+        const bg = colorScaleFor(v, rule.stops || [], nums);
+        if (bg) P.cellEl[r][c].style.background = bg;
+      }
+    } else if (rule.type === 1 || rule.type === 2) {   // 셀값 / 수식
+      for (const [r, c, v] of cells) {
+        const hit = rule.type === 1 ? cellValueHit(v, rule)
+                                    : exprHit(P, rule, r, c);
+        if (hit && rule.css) {
+          rule.css.split(";").forEach(kv => {
+            const [k, val] = kv.split(":").map(x => (x || "").trim());
+            if (k && val) P.cellEl[r][c].style.setProperty(k, val);
+          });
+        }
+      }
+    }
   }
 }
 
-/* ── 월물별 그릭 표 ───────────────────────────────────────────────
-   근월/차월 두 벌을 서버에서 받아두고 버튼으로 보여줄 쪽만 바꾼다.
-   요약표(왼쪽)는 그대로 두고 이 표만 별도로 그린다. */
+/* ── 틀로 구역별 표 뼈대를 한 번만 만든다 ───────────────────────────── */
+function buildGrid(lay) {
+  layout = lay;
+  const pal  = lay.palette || [];
+  const host = document.getElementById("panes");
+  host.className = "panes" + (lay.dir === "column" ? " column" : "");
+  host.innerHTML = "";
+  panes = [];
+
+  (lay.panes || []).forEach((pn, pi) => {
+    // 엑셀 열 너비를 <colgroup> 으로 옮긴다. 숨긴 열은 0px 로 접는다.
+    //   ※ 열/행 숨김을 아예 빼버리면 조건부 서식의 좌표가 어긋난다.
+    //     자리는 남기고 크기만 0 으로 만든다.
+    const colw = pn.colw || [], colhide = pn.colhide || [];
+    const rowh = pn.rowh || [], rowhide = pn.rowhide || [];
+    let cg = "";
+    for (let c = 0; c < pn.cols; c++) {
+      const w = colhide[c] ? 0 : colw[c];
+      cg += `<col${w != null ? ` style="width:${w}px"` : ""}>`;
+    }
+
+    const rows = [];
+    for (let r = 0; r < pn.rows; r++) {
+      let tds = "";
+      for (let c = 0; c < pn.cols; c++) {
+        const m = (pn.cells[r] || [])[c] || {};
+        if (m.skip) continue;                       // 병합에 먹힌 칸
+        const style = m.s >= 0 ? pal[m.s] : "";
+        const cs = m.cs > 1 ? ` colspan="${m.cs}"` : "";
+        const rs = m.rs > 1 ? ` rowspan="${m.rs}"` : "";
+        // 조건부 서식이 풀렸을 때 되돌아갈 원래 서식을 같이 들고 있는다
+        const hid = (colhide[c] && (m.cs || 1) === 1) ? ' class="hidecol"' : "";
+        tds += `<td data-r="${r}" data-c="${c}"${cs}${rs}${hid}`
+             + ` data-base="${style.replace(/"/g, '&quot;')}"`
+             + (style ? ` style="${style}"` : "") + `></td>`;
+      }
+      const h = rowhide[r] ? 0 : rowh[r];
+      // 엑셀에서 숨긴 행은 표시해 둔다 — 종목 필터가 이 행을 되살리면 안 된다
+      const rst = rowhide[r] ? ' data-xlhidden="1" style="display:none"'
+                             : (h != null ? ` style="height:${h}px"` : "");
+      rows.push(`<tr data-r="${r}"${rst}>${tds}</tr>`);
+    }
+    const div = document.createElement("div");
+    div.className = "pane";
+    div.innerHTML = `<table class="grid"><colgroup>${cg}</colgroup>`
+                  + `<tbody>${rows.join("")}</tbody></table>`
+                  + `<div class="cap">${pn.name} · ${pn.range}</div>`;
+    if (pn.name === "master") {
+      // 마스터 표 오른쪽에 월물 표를 붙인다. appendChild 가 원래 자리에서
+      // 옮겨오므로 따로 떼어낼 필요가 없다.
+      const row = document.createElement("div");
+      row.className = "top-row";
+      row.appendChild(div);
+      row.appendChild(document.getElementById("monthSection"));
+      host.appendChild(row);
+    } else {
+      if (pn.name === "detail") {               // 종목 버튼은 덩어리 바로 위에
+        host.appendChild(document.getElementById("btnBar"));
+      }
+      host.appendChild(div);
+    }
+
+    // [행][열] → td 색인. 값 갱신 때 DOM 을 다시 훑지 않으려고 미리 잡아둔다.
+    const cellEl = [], prevVal = [], curVal = [], valCss = [], rowEl = [];
+    for (let r = 0; r < pn.rows; r++) {
+      cellEl.push([]); prevVal.push([]); curVal.push([]); valCss.push([]); rowEl.push(null);
+    }
+    div.querySelectorAll("td").forEach(td => {
+      cellEl[+td.dataset.r][+td.dataset.c] = td;
+    });
+    div.querySelectorAll("tr").forEach(tr => { rowEl[+tr.dataset.r] = tr; });
+    panes.push({ def: pn, el: div, cellEl, prevVal, curVal, valCss, rowEl });
+  });
+
+  // 테두리가 없는 자리에 깔리는 격자 = 엑셀 눈금선. 엑셀에서 끄면 화면도 끈다.
+  document.documentElement.style.setProperty(
+    "--gridline", lay.gridlines === false ? "transparent"
+                                          : (lay.gridline_color || "#d0d7de"));
+  document.getElementById("hFrame").textContent =
+    lay.sheet + " " + (lay.panes || []).map(p => p.range).join(" | ");
+  document.getElementById("hBuilt").textContent = lay.built_at || "-";
+  document.getElementById("infoBar").style.display = "";
+  document.getElementById("status").style.display = "none";
+  document.getElementById("gridWrap").style.display = "";
+}
+
+/* ── 값만 갈아 끼운다 (바뀐 칸만) ───────────────────────────────────────
+   /api/sso/raw 는 원본 그리드(B2 기준) 하나다. 구역별 (row_off, col_off) 로
+   잘라 쓰기 때문에 구역이 늘어도 서버 쪽 읽기는 그대로다.            */
+function applyValues(d) {
+  if (!layout) return;
+  const vals = d.values || [];
+  for (const P of panes) {
+    const pn = P.def;
+    let changed = false;
+    for (let r = 0; r < pn.rows; r++) {
+      const row = vals[r + pn.row_off] || [];
+      for (let c = 0; c < pn.cols; c++) {
+        const td = P.cellEl[r] && P.cellEl[r][c];
+        if (!td) continue;                        // 병합에 먹힌 칸
+        const raw = row[c + pn.col_off];
+        P.curVal[r][c] = raw;                     // 조건부 서식 계산에 쓴다
+        if (raw === P.prevVal[r][c]) continue;    // 안 바뀐 칸은 건드리지 않음
+        P.prevVal[r][c] = raw;
+        changed = true;
+        const m = (pn.cells[r] || [])[c] || {};
+        const f = fmtCell(raw, m.nf);
+        td.textContent = f.t;
+        // 값에 따라 정해지는 서식 — 표시형식이 지정한 글자색([빨강]/[파랑])
+        // 맞춤은 틀이 이미 정해서 내려준다(build_layout 이 값 종류로 확정).
+        P.valCss[r][c] = f.c ? "; color:" + f.c : "";
+        td.style.cssText = (td.dataset.base || "") + P.valCss[r][c];
+      }
+    }
+    // 색조는 구역 전체 값의 최소/최대에 따라 달라지므로, 한 칸만 바뀌어도
+    // 그 규칙이 걸린 범위를 통째로 다시 칠한다.
+    // 조건이 풀린 칸은 원래 서식으로 돌아가야 하므로 먼저 전부 원복한다.
+    if (changed) { resetStyles(P); applyConds(P, (r, c) => P.curVal[r][c]); }
+  }
+  buildStockButtons();
+  applyStockFilter();
+  document.getElementById("hUpdated").textContent = d.updated || "";
+  document.getElementById("liveDot").className = "dot live";
+}
+
+/* ── 종목 선택 ───────────────────────────────────────────────────────────
+   버튼은 **마스터 표**의 종목에서 만들고, 누르면 **종목 덩어리**에서 그 종목의
+   행 구간만 남긴다. 기본은 접힌 상태 — 기존 SSO MM 의 상세 패널이 닫힌 채로
+   시작하던 것과 같다. 같은 버튼을 다시 누르면 다시 닫힌다.          */
+let selectedCode = null;
+
+/* 종목코드 정규화 — 엑셀이 코드를 텍스트로 주면 "010950", 숫자로 주면 10950
+   으로 온다. 앞자리 0 이 날아가면 DIM 목록과 안 맞으므로 6자리로 채운다. */
+function normCode(v) {
+  if (typeof v === "number" && Number.isInteger(v) && v >= 0 && v < 1000000) {
+    return String(v).padStart(6, "0");
+  }
+  return String(v ?? "").trim();
+}
+
+/* 종목별 행 구간. B·C 가 둘 다 채워진 행이 그 종목의 시작이다
+   (reader_sso._parse_detail 의 판정과 같다). 다음 시작 전까지가 한 덩어리. */
+function stockBlocks(P) {
+  const out = {};
+  let cur = null;
+  for (let r = 1; r < P.def.rows; r++) {                 // 0행은 헤더
+    const b = normCode(P.curVal[r][0]);
+    const c = String(P.curVal[r][1] ?? "").trim();
+    if (b && c) { cur = b; out[cur] = [r, r]; }
+    else if (cur && P.curVal[r].some(v => v !== "" && v !== null && v !== undefined)) {
+      out[cur][1] = r;                                   // 값이 있는 행까지만 늘린다
+    }
+  }
+  return out;
+}
+
+function buildStockButtons() {
+  const M   = panes.find(p => p.def.name === "master");
+  const bar = document.getElementById("btnBar");
+  if (!M || !bar) return;
+
+  const items = [];
+  for (let r = 1; r < M.def.rows; r++) {                 // 0행은 헤더
+    const code = normCode(M.curVal[r][0]);
+    const name = String(M.curVal[r][1] ?? "").trim() || code;
+    if (code) items.push([code, name]);
+  }
+  const key = items.map(x => x[0]).join(",");
+  if (bar.dataset.key === key) return;                   // 종목이 그대로면 그대로 둔다
+  bar.dataset.key = key;
+
+  bar.innerHTML = "";
+  for (const [code, name] of items) {
+    const b = document.createElement("button");
+    b.className   = "stock-btn";
+    b.dataset.code = code;
+    b.textContent = name;
+    b.onclick     = () => selectStock(code);
+    bar.appendChild(b);
+  }
+  const hint = document.createElement("span");
+  hint.className   = "hint";
+  hint.textContent = "종목을 고르면 그 종목만 · 다시 누르면 닫힘";
+  bar.appendChild(hint);
+  bar.style.display = "flex";
+}
+
+function selectStock(code) {
+  selectedCode = (selectedCode === code) ? null : code;   // 재클릭 → 닫기
+  document.querySelectorAll(".stock-btn").forEach(b =>
+    b.classList.toggle("active", b.dataset.code === selectedCode));
+  applyStockFilter();
+}
+
+function applyStockFilter() {
+  const P = panes.find(p => p.def.name === "detail");
+  if (!P) return;
+
+  // 아무것도 안 골랐으면 덩어리를 통째로 접는다. 종목이 8개라 다 펼치면
+  // 150행이 깔려 마스터 표가 화면 밖으로 밀린다.
+  if (!selectedCode) { P.el.style.display = "none"; return; }
+  P.el.style.display = "";
+
+  const sel = stockBlocks(P)[selectedCode];
+  for (let r = 0; r < P.def.rows; r++) {
+    const tr = P.rowEl[r];
+    if (!tr || tr.dataset.xlhidden === "1") continue;     // 엑셀에서 숨긴 행은 그대로
+    const on = !sel || r === 0 || (r >= sel[0] && r <= sel[1]);
+    tr.style.display = on ? "" : "none";
+  }
+}
+
+/* ── 월물별 그릭 표 ──────────────────────────────────────────────────────
+   만기주에는 시장조성 의무가 차월물로 넘어간다. 그런데 상단 도표의 Delta 는
+   만기 조건 없이 합산돼 옛 월물 헷지 선물까지 한 칸에 들어간다. 그래서
+   서버가 Position 을 만기별로 갈라 준 값을 여기서 따로 보여준다.
+   근월/차월 두 벌을 받아두고 버튼으로 보여줄 쪽만 바꾼다.           */
 let monthData = null;     // {near:{label,label_index,rows}, far:{...}}
 let monthKey  = "near";
 let monthOn   = true;     // 표 펼침 여부 — 같은 버튼을 다시 누르면 접는다
@@ -328,13 +680,12 @@ function setMonth(k) {
 function renderMonth() {
   if (!monthData || !monthData[monthKey]) return;
   const d    = monthData[monthKey];
-  const sec  = document.getElementById("monthSection");
   const head = document.getElementById("mthead");
   const body = document.getElementById("mtbody");
 
-  sec.style.display = "";                                   // 버튼줄은 항상 보이게
+  document.getElementById("monthSection").style.display = "";   // 버튼줄은 항상
   document.getElementById("monthBody").style.display = monthOn ? "" : "none";
-  if (!monthOn) {                                           // 접힘 — 표는 그리지 않음
+  if (!monthOn) {
     document.getElementById("monthExp").textContent = "";
     return;
   }
@@ -345,8 +696,7 @@ function renderMonth() {
     head.dataset.built = "1";
   }
 
-  // 만기일 표기 — 주식과 지수가 다르면 둘 다 보여준다
-  // 엑셀의 이름 정의와 같은 명칭을 쓴다 (DashBoard!I2/I3 = Expiry1/Expiry2,
+  // 만기일 표기 — 엑셀 이름 정의와 같은 명칭(DashBoard!I2/I3 = Expiry1/Expiry2,
   // AG2/AG3 = IndexExpiry1/IndexExpiry2). 주식과 지수 만기가 다르면 둘 다 표기.
   const nm = monthKey === "near" ? "Expiry1" : "Expiry2";
   document.getElementById("monthExp").textContent =
@@ -357,129 +707,74 @@ function renderMonth() {
     const n = parseFloat(String(v).replace(/,/g, ""));
     return isNaN(n) || n === 0 ? "" : (n < 0 ? "neg" : "pos");
   };
-  body.innerHTML = d.rows.map(r => `<tr>` +
-      `<td style="text-align:left">${r.name}</td>` +
-      `<td style="text-align:right" class="${cls(r.delta)}">${r.delta}</td>` +
-      `<td style="text-align:right" class="${cls(r.gamma)}">${r.gamma}</td>` +
-      `<td style="text-align:right" class="${cls(r.theo)}">${r.theo}</td>` +
-    `</tr>`).join("");
-  sec.style.display = "";
+  body.innerHTML = d.rows.map(r =>
+      `<tr><td style="text-align:left">${r.name}</td>`
+    + `<td class="${cls(r.delta)}">${r.delta}</td>`
+    + `<td class="${cls(r.gamma)}">${r.gamma}</td>`
+    + `<td class="${cls(r.theo)}">${r.theo}</td></tr>`).join("");
 }
 
-function applyChanges(cells, updated) {
-  document.getElementById("hUpdated").textContent = updated;
-  for (const { key, v, color, bg } of cells) {
-    const [ri, cidx] = key.split("_").map(Number);
-    const td = document.getElementById(`c-${ri}-${cidx}`);
-    if (!td) continue;
-    td.textContent = v;
-    if (CS_CIDX.has(cidx)) td.style.background = bg || "";
-  }
-  const dot = document.getElementById("liveDot");
-  dot.classList.add("live");
-  setTimeout(() => dot.classList.remove("live"), 300);
-}
-
-/* ── 종목 선택 ────────────────────────────────────────────────────── */
-function selectStock(code) {
-  if (selectedCode === code) { closeDetail(); return; }
-
-  selectedCode = code;
-  document.querySelectorAll(".stock-btn").forEach(b => b.classList.remove("active"));
-  const btn = document.getElementById(`btn-${code}`);
-  if (btn) btn.classList.add("active");
-
-  clearInterval(detailTimer);
-  fetchAndRender();
-  detailTimer = setInterval(fetchAndRender, 3000);
-}
-
-async function fetchAndRender() {
+/* 월물 표는 원본 그리드에 없다 — 서버가 집계한 값을 따로 받는다.
+   값 폴링(1초)보다 느리게 받아도 되는 성질이라 주기를 나눠 뒀다. */
+const MONTH_MS = 3000;
+async function pollMonths() {
   try {
-    const res = await fetch("/api/sso");
-    if (!res.ok) return;
-    const d = await res.json();
-    if (d.error) return;
-    fullData = d;
-    document.getElementById("hUpdated").textContent = d.updated;
-    renderDetail(selectedCode);
-  } catch(e) {}
-}
-
-/* ── 상세 테이블 (종목 전체 rows를 한 테이블에) ──────────────────── */
-const DETAIL_HDRS = [
-  [0,  "StockCode",   "left"],
-  [1,  "Name/Code",   "left"],
-  [2,  "C.Qty",       "right"],
-  [3,  "C.△Qty",      "right"],
-  [4,  "C.Vol",       "right"],
-  [5,  "C.Delta",     "right"],
-  [6,  "C.Gamma",     "right"],
-  [7,  "C.Eval PnL",  "right"],
-  [8,  "C.Trade PnL", "right"],
-  [9,  "Call IV",     "right"],
-  [10, "Call OTM",    "center"],
-  [11, "Call Code",   "left"],
-  [12, "Strike",      "right"],
-  [13, "Put Code",    "left"],
-  [14, "Put IV",      "right"],
-  [15, "Put OTM",     "center"],
-  [16, "P.Qty",       "right"],
-  [17, "P.△Qty",      "right"],
-  [18, "P.Vol",       "right"],
-  [19, "P.Delta",     "right"],
-  [20, "P.Gamma",     "right"],
-  [21, "P.Eval PnL",  "right"],
-  [22, "P.Trade PnL", "right"],
-];
-
-function renderDetail(code) {
-  if (!fullData || !fullData.detail) return;
-  const stock = fullData.detail[code];
-  if (!stock) return;
-
-  document.getElementById("detailPanel").style.display = "block";
-  document.getElementById("detailTitle").textContent   = `${code}  ${stock.name}`;
-
-  const wrap = document.getElementById("detailTblWrap");
-  if (!stock.rows || !stock.rows.length) {
-    wrap.innerHTML = "<span style='color:#aaa;font-size:11px'>데이터 없음</span>";
-    return;
-  }
-
-  let html = `<table><thead><tr>` +
-    DETAIL_HDRS.map(([,h,a]) => `<th style="text-align:${a}">${h}</th>`).join("") +
-    `</tr></thead><tbody>`;
-
-  for (const row of stock.rows) {
-    const otm = (row.cells["10"] || {}).v || "";
-    let cls = "";
-    if      (row.type === "summary") cls = "row-summary";
-    else if (row.type === "futures") cls = "row-futures";
-    else if (otm === "ATM")          cls = "row-atm";
-
-    html += `<tr class="${cls}">`;
-    for (const [cidx, , align] of DETAIL_HDRS) {
-      const cell = row.cells[String(cidx)] || { v: "" };
-      html += `<td style="text-align:${align}">${cell.v}</td>`;
+    const res = await fetch("/api/sso/months");
+    if (res.ok) {
+      const d = await res.json();
+      if (d.months) { monthData = d.months; renderMonth(); }
     }
-    html += `</tr>`;
+  } catch (e) { /* 다음 주기에 다시 */ }
+  setTimeout(pollMonths, MONTH_MS);
+}
+
+function fail(msg) {
+  const st = document.getElementById("status");
+  st.textContent = msg;
+  st.className = "err";
+  st.style.display = "";
+  document.getElementById("liveDot").className = "dot error";
+}
+
+async function loadLayout() {
+  try {
+    const res = await fetch("/api/sso/layout");
+    if (res.status === 404) {
+      fail("틀이 없습니다. 서버에서 build_layout.py 를 실행해 틀을 먼저 만드세요.");
+      return false;
+    }
+    if (!res.ok) { fail("틀을 불러오지 못했습니다 (HTTP " + res.status + ")"); return false; }
+    buildGrid(await res.json());
+    return true;
+  } catch (e) {
+    fail("틀 요청 실패: " + e);
+    return false;
   }
-
-  html += `</tbody></table>`;
-  wrap.innerHTML = html;
 }
 
-/* ── 닫기 ─────────────────────────────────────────────────────────── */
-function closeDetail() {
-  selectedCode = null;
-  clearInterval(detailTimer);
-  detailTimer  = null;
-  document.getElementById("detailPanel").style.display = "none";
-  document.querySelectorAll(".stock-btn").forEach(b => b.classList.remove("active"));
+async function poll() {
+  try {
+    const res = await fetch("/api/sso/raw");
+    if (res.ok) {
+      const d = await res.json();
+      if (d.error) document.getElementById("liveDot").className = "dot error";
+      // 서버 콘솔에서 'y' 로 틀을 다시 뜨면 layout_built 가 바뀐다.
+      // 그때만 틀을 다시 받아 표를 새로 짠다 — 평소엔 값만 갈아끼운다.
+      else if (layoutBuilt !== null && d.layout_built && d.layout_built !== layoutBuilt) {
+        layoutBuilt = d.layout_built;
+        loadLayout().then(ok => { if (ok) applyValues(d); });
+      }
+      else { layoutBuilt = d.layout_built ?? layoutBuilt; applyValues(d); }
+    } else {
+      document.getElementById("liveDot").className = "dot error";
+    }
+  } catch (e) {
+    document.getElementById("liveDot").className = "dot error";
+  }
+  setTimeout(poll, POLL_MS);
 }
 
-loadFull();
+(async () => { if (await loadLayout()) { poll(); pollMonths(); } })();
 </script>
 </body>
 </html>

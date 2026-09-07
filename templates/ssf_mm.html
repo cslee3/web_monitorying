@@ -2,85 +2,74 @@
 <html lang="ko">
 <head>
 <meta charset="UTF-8"/>
-<title>SSF MM Dashboard</title>
+<title>SSF MM</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { height: 100%; }
-  body { font-family: 'Segoe UI', sans-serif; font-size: 11.9px; background: #fff; display: flex; flex-direction: column; overflow: hidden; }
+  body { font-family: 'Segoe UI', sans-serif; font-size: 11.9px; background: #fff;
+         display: flex; flex-direction: column; overflow: hidden; }
 
-  .info-bar {
-    display: flex; align-items: center; gap: 20px;
-    padding: 5px 10px; background: #eef2f6; border-bottom: 1px solid #d0d8e0;
-    position: sticky; top: 0; z-index: 10; flex-wrap: wrap;
-  }
-  .info-bar .item { font-size: 11px; }
-  .info-bar .item span { font-weight: bold; }
-  .updated { color: #222; font-size: 14px; font-weight: bold; }
-
-  .dot {
-    width: 8px; height: 8px; border-radius: 50%;
-    background: #ccc; display: inline-block; margin-right: 6px;
-    transition: background 0.2s;
-  }
-  .dot.live { background: #2ecc71; }
-  .dot.error { background: #e74c3c; }
-
-  .table-wrap { overflow: auto; flex: 1; min-height: 0; display: flex; flex-direction: row; align-items: flex-start; gap: 10px; }
-  .mm-col  { flex: none; }
-  .idx-col { flex: none; display: flex; flex-direction: column; gap: 12px; padding-top: 2px; }
-  #idxWrap table { border-collapse: collapse; white-space: nowrap; outline: 1px solid #000; outline-offset: -1px; margin: 0; }
-  #idxWrap thead th { position: static; background: #DEE7ED; color: #000; font-weight: bold;
-    padding: 4px 6px; font-size: 11.9px; text-align: center; border: 1px solid #b6c2cc; border-bottom: 1px solid #000; }
-  #idxWrap td { padding: 2px 6px; border: 1px solid #e0e0e0; text-align: right; }
-  #idxWrap tr:hover td { background: #fffde7 !important; }
-  #idxWrap .total-row td { font-weight: bold; }
-
-  table { border-collapse: collapse; white-space: nowrap; outline: 1px solid #000; outline-offset: -1px; margin-left: 3px; margin-top: 2px; }
-  thead th {
-    background: #DEE7ED; color: #000; font-weight: bold; padding: 3px 3px;
-    position: sticky; top: 0; z-index: 5;
-    font-size: 11.9px; text-align: center; border: 1px solid #b6c2cc; border-bottom: 1px solid #000;
-    vertical-align: bottom;
-  }
-  thead th.diff-hdr { background: #FFC000; }
-  .th-sub { display: block; font-weight: normal; font-size: 9px; opacity: 0.65; margin-top: 2px; }
-  td { padding: 2px 3px; border: 1px solid #e0e0e0; font-size: 11.9px; }
-  tr:hover td { background: #fffde7 !important; }
-  .total-row td { font-weight: bold; border-top: 1px solid #000; border-bottom: 1px solid #000; box-shadow: inset 0 1px 0 #000; }
-  .sep-row td { background: #f0f0f0; height: 5px; padding: 0; border: none; }
-
-
-  /* .dim-row td { background: #d8e6f5; } */
-  /* .dim-row td:first-child { border-left: 3px solid #7bafd4; } */
-  /* .dim-row:hover td { background: #fffde7 !important; } */
-
-  #status { padding: 40px; text-align: center; color: #888; font-size: 14px; }
-
-  #filterBtn {
-    font-size: 11px; padding: 2px 10px; cursor: pointer;
-    border: 1px solid #999; border-radius: 3px;
-    background: #fff; color: #333;
-  }
-  /* stripe: JS에서 td별 직접 적용 (alert/colorscale 컬럼 제외) */
-
-  #filterBtn.active, #filterBtn2.active {
-    background: #202123; color: #fff; border-color: #202123;
-  }
-  #filterBtn2 {
-    font-size: 11px; padding: 2px 10px; cursor: pointer;
-    border: 1px solid #999; border-radius: 3px;
-    background: #fff; color: #333;
-  }
-
-  .delta-alert-n { font-weight: bold; color: #333; }
-  .delta-alert-y { font-weight: bold; color: #cc0000; font-size: 16px; }
-
-  /* ── 상단 탭바 (대시보드와 일관) ── */
+  /* ── 상단 탭바 (다른 화면과 동일) ── */
   .db-tabs { display: flex; gap: 2px; background: #15315c; padding: 0 10px; flex-shrink: 0; }
-  .db-tabs .tab { padding: 7px 22px; color: #a8c4e8; font-family: 'Oswald','Segoe UI',sans-serif; font-size: 13px;
-                  letter-spacing: 1px; text-transform: uppercase; cursor: pointer; border-bottom: 3px solid transparent; text-decoration: none; }
+  .db-tabs .tab { padding: 7px 22px; color: #a8c4e8; font-family: 'Oswald','Segoe UI',sans-serif;
+                  font-size: 13px; letter-spacing: 1px; text-transform: uppercase;
+                  cursor: pointer; border-bottom: 3px solid transparent; text-decoration: none; }
   .db-tabs .tab:hover { color: #fff; }
   .db-tabs .tab.active { color: #fff; border-bottom-color: #f0c040; background: rgba(255,255,255,0.06); }
+
+  .info-bar { display: flex; align-items: center; gap: 16px; padding: 5px 10px;
+              background: #eef2f6; border-bottom: 1px solid #d0d8e0; flex-wrap: wrap; flex-shrink: 0; }
+  .info-bar .item { font-size: 11px; }
+  .info-bar .frame-note { margin-left: auto; color: #7a8a99; }
+  .info-bar button {
+    font-size: 11px; padding: 2px 10px; cursor: pointer;
+    border: 1px solid #999; border-radius: 3px; background: #fff; color: #333;
+  }
+  .info-bar button.active { background: #202123; color: #fff; border-color: #202123; }
+  .info-bar .item b { font-weight: bold; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #ccc;
+         display: inline-block; margin-right: 6px; }
+  .dot.live { background: #2ecc71; }
+  .dot.error { background: #e74c3c; }
+  .updated { color: #222; font-size: 14px; font-weight: bold; }
+
+  #status { padding: 40px; text-align: center; color: #888; font-size: 14px; }
+  #status.err { color: #c0392b; }
+
+  /* zoom = 화면 배율. 0.9 = 90%. 이 숫자만 바꾸면 된다.
+     글꼴과 열 너비가 같이 줄어야 엑셀 비율이 안 깨지므로 zoom 을 쓴다
+     (transform: scale() 은 자리를 안 줄여 여백·스크롤이 어긋난다).
+     틀(layout_*.json)은 다시 뜰 필요 없다. */
+  .grid-wrap { overflow: auto; flex: 1; min-height: 0; padding: 4px; zoom: 0.9; }
+  /* 구역(pane)들을 왼쪽부터 나란히 */
+  .panes { display: flex; flex-direction: row; align-items: flex-start; gap: 12px; }
+  .pane  { flex: none; }
+  .pane .cap { font-size: 10px; color: #777; margin: 2px 0 0 2px; }
+  /* 너비를 틀(엑셀 열 너비)이 정하므로 fixed. auto 면 내용이 열을 밀어낸다. */
+  table.grid { border-collapse: collapse; table-layout: fixed; }
+  table.grid td {
+    border: 1px solid var(--gridline, #d0d7de); padding: 2px 5px; font-size: 11.9px;
+    overflow: hidden;
+    /* 엑셀 셀 안 줄바꿈(Alt+Enter)을 그대로 살린다.
+       예: 'Amount
+(Mil KRW)' — nowrap 이면 공백으로 뭉개진다.
+       pre 는 줄바꿈만 지키고 그 외에는 줄을 안 바꾸므로 표가 안 흐트러진다. */
+    white-space: pre;
+    vertical-align: bottom;      /* 엑셀 표 헤더 기본. 다른 값은 틀에서 덮어씀 */
+  }
+
+  /* 커서 올린 행 전체를 노랗게 (기존 화면과 같은 #fffde7).
+     틀과 조건부 서식이 배경을 **인라인**으로 넣으므로 !important 라야 이긴다. */
+  table.grid tr:hover td { background: #fffde7 !important; }
+  /* 엑셀에서 숨긴 열 — 자리(인덱스)는 남기고 폭만 없앤다.
+     행/열을 아예 빼버리면 조건부 서식의 좌표가 어긋난다. */
+  table.grid td.hidecol {
+    /* 폭만 없애고 **테두리는 남긴다.** 엑셀은 열을 숨겨도 그 경계선을 그대로
+       보여주는데, 그 선이 숨겨진 열 쪽에 정의돼 있으면 여기서 지워버리면
+       화면에서 선이 통째로 사라진다(예: Sprd Score|MM Spread 사이의 Ask·Bid).
+       테두리 2px 정도는 남지만 선을 잃는 것보다 낫다. */
+    padding: 0 !important; font-size: 0 !important; overflow: hidden;
+  }
 </style>
 </head>
 <body>
@@ -90,62 +79,460 @@
   <a class="tab active" href="ssf_mm.html">SSF MM</a>
   <a class="tab" href="sso_mm.html">SSO MM</a>
   <a class="tab" href="dividend.html">Dividend</a>
-  <a class="tab" href="ssf_mm_NEW.html">SSF MM NEW</a>
-  <a class="tab" href="sso_mm_NEW.html">SSO MM NEW</a>
 </div>
 
 <div class="info-bar" id="infoBar" style="display:none">
   <span class="dot" id="liveDot"></span>
-  <div class="item">BaseDate: <span id="hBaseDate"></span></div>
-  <div class="item">Ytd: <span id="hYtd"></span></div>
-  <div class="item">I/R: <span id="hIr"></span></div>
-  <div class="item">Expiry1: <span id="hExp1"></span></div>
-  <div class="item">Expiry2: <span id="hExp2"></span></div>
-  <div class="item">Delta Alert: <span id="hU3"></span></div>
-  <div class="item">Excel Updated: <span id="hV3"></span></div>
+  <div class="item">BaseDate: <b id="hBaseDate">-</b></div>
+  <div class="item">Ytd: <b id="hYtd">-</b></div>
+  <div class="item">I/R: <b id="hIr">-</b></div>
+  <div class="item">Expiry1: <b id="hExp1">-</b></div>
+  <div class="item">Expiry2: <b id="hExp2">-</b></div>
+  <div class="item">Delta Alert: <b id="hU3">-</b></div>
+  <div class="item">Excel Updated: <b id="hV3">-</b></div>
   <div class="updated">Updated: <span id="hUpdated">-</span></div>
-  <button id="filterBtn" onclick="toggleFilter(1)">DIM 필터</button>
+  <button id="filterBtn"  onclick="toggleFilter(1)">DIM 필터</button>
   <button id="filterBtn2" onclick="toggleFilter(2)">DIM 필터 2</button>
-  <button id="soundBtn" onclick="toggleSound()" style="color:#e67e22">🔔 소리 ON</button>
-  <span id="monState" style="font-size:11px;color:#2ecc71;font-weight:bold;">● 실행중</span>
+  <button id="soundBtn"   onclick="toggleSound()" style="color:#e67e22">🔔 소리 ON</button>
+  <div class="item frame-note">틀 <b id="hFrame">-</b> · <b id="hBuilt">-</b></div>
 </div>
 
-<div id="status">데이터 로딩 중...</div>
-
-<div class="table-wrap" id="tableWrap" style="display:none">
-  <div class="mm-col">
-    <table id="mmTable">
-      <thead id="thead"></thead>
-      <tbody id="tbody"></tbody>
-    </table>
-  </div>
-  <div class="idx-col" id="idxWrap"></div>
+<div id="status">틀을 불러오는 중...</div>
+<div class="grid-wrap" id="gridWrap" style="display:none">
+  <div class="panes" id="panes"></div>
 </div>
 
 <script>
-let numCidx = new Set();
+/* ────────────────────────────────────────────────────────────────────────
+   틀(layout) 기반 렌더링
 
-function setMonState(running) {
-  const dot   = document.getElementById("liveDot");
-  const state = document.getElementById("monState");
-  if (running) {
-    if (state) { state.textContent = "● 실행중"; state.style.color = "#2ecc71"; }
-  } else {
-    if (dot)   { dot.className = "dot"; }
-    if (state) { state.textContent = "● 중지"; state.style.color = "#e74c3c"; }
+   기존 SSF MM 화면은 파이썬이 컬럼·서식을 정해 내려주지만, 이 화면은 반대다.
+     · 틀   = 엑셀 서식을 그대로 뜬 것 (build_layout.py → layout_ssf.json)
+              헤더 문자열·병합·배경/글자색·굵기·정렬·표시형식
+     · 값   = 리더가 0.05초마다 읽는 **가공 전 원본 그리드** (/api/ssf/raw)
+   틀은 다시 뜨기 전까지 고정이므로 한 번만 받아 표를 짜고, 이후에는
+   값만 갈아 끼운다. 표를 다시 만들지 않으니 스크롤 위치도 안 튄다.
+   ──────────────────────────────────────────────────────────────────────── */
+
+const POLL_MS = 1000;          // 값 갱신 주기
+let layout = null;             // 틀 (구역 여러 개)
+let panes  = [];               // [{def, cellEl[][], prevVal[][]}]
+let layoutBuilt = null;        // 틀 파일 수정시각 — 바뀌면 틀을 다시 받는다
+
+/* ── 엑셀 표시형식 → 화면 문자열 ─────────────────────────────────────────
+   엑셀 서식을 전부 흉내내지는 않는다. 실제로 쓰는 몇 가지만 처리하고
+   나머지는 값을 그대로 보여준다(틀을 다시 뜨면 반영된다).           */
+function fmtCell(v, nf) {
+  if (v === "" || v === null || v === undefined) return { t: "", c: "" };
+  if (typeof v !== "number") return { t: String(v), c: "" };
+
+  // Excel 오류값(CVErr) 은 -2,147,500,000 ~ -2,146,000,000 대역으로 온다
+  if (v <= -2146000000 && v >= -2147500000) return { t: "", c: "" };
+
+  // 표시형식은 최대 4구역: 양수;음수;0;문자
+  //   회계서식 '_-* #,##0_-;-* #,##0_-;_-* "-"_-;_-@_-' 의 셋째 구역이
+  //   0 을 '-' 로 보이게 한다. 구역을 안 나누면 화면엔 '0' 이 찍힌다.
+  //   등락률 '[빨강]"+"0.00%" ";[파랑]"-"0.00%" ";0.00%" "' 처럼
+  //   구역마다 색과 접두부호가 따로 붙는 것도 여기서 살린다.
+  // 서식이 아예 없으면(General) 구역을 따질 게 없다. 여기서 갈라두지 않으면
+  // 빈 구역("")을 '글자만 있는 구역' 으로 오인해 값이 통째로 사라진다.
+  const nfs = String(nf || "").trim();
+  if (!nfs || /^(G\/표준|General)$/i.test(nfs)) {
+    return { t: Number.isInteger(v) ? v.toLocaleString()
+                                    : String(Math.round(v * 100) / 100), c: "" };
+  }
+
+  const secs = splitFormat(nfs);
+  let f, signInFormat = false;
+  if (v === 0)     f = secs[2] !== undefined ? secs[2] : secs[0];
+  else if (v < 0) {
+    if (secs[1] !== undefined) { f = secs[1]; signInFormat = true; }
+    else                         f = secs[0];
+  } else           f = secs[0];
+
+  const color = fmtColor(f);
+  const lit   = literalOnly(f);          // 숫자 자리 없이 글자만 있는 구역
+  if (lit !== null) return { t: lit, c: color };   // 예) 0 → '-'
+
+  // 색 지정 [..] · 자리맞춤 _x/*x 는 버리고, 따옴표 안 글자는 살린다
+  const clean = f.replace(/\[[^\]]*\]/g, "")
+                 .replace(/[_*]./g, "")
+                 .replace(/"([^"]*)"/g, "$1");
+
+  const num = clean.match(/[#0][#0,.]*/);            // 숫자 자리 덩어리
+  if (!num) return { t: clean, c: color };
+  const pre  = clean.slice(0, num.index);            // 예) '+', '-', '₩'
+  const post = clean.slice(num.index + num[0].length);  // 예) '%', ' ', '원'
+
+  let n = signInFormat ? Math.abs(v) : v;   // 음수구역이 부호를 갖고 있으면 절대값
+  if (clean.includes("%")) n *= 100;
+  const dec  = decimals(clean);
+  const body = clean.includes(",")
+    ? Number(n.toFixed(dec)).toLocaleString(undefined,
+        { minimumFractionDigits: dec, maximumFractionDigits: dec })
+    : n.toFixed(dec);
+
+  return { t: pre + body + post, c: color };
+}
+
+/* 표시형식을 구역으로 나눈다. 따옴표 안의 ';' 는 구분자가 아니다. */
+function splitFormat(nf) {
+  const out = []; let cur = "", q = false;
+  for (const ch of nf) {
+    if (ch === '"') { q = !q; cur += ch; }
+    else if (ch === ";" && !q) { out.push(cur); cur = ""; }
+    else cur += ch;
+  }
+  out.push(cur);
+  return out;
+}
+
+/* 표시형식의 색 지정 — 한글 엑셀은 [빨강], 영문은 [Red] */
+const _NF_COLORS = {
+  "빨강": "#ff0000", "red": "#ff0000", "파랑": "#0000ff", "blue": "#0000ff",
+  "녹색": "#008000", "green": "#008000", "노랑": "#ffd700", "yellow": "#ffd700",
+  "자홍": "#ff00ff", "magenta": "#ff00ff", "청록": "#00b0f0", "cyan": "#00b0f0",
+  "흰색": "#ffffff", "white": "#ffffff", "검정": "#000000", "black": "#000000",
+};
+function fmtColor(f) {
+  const m = String(f || "").match(/\[([^\]]+)\]/);
+  if (!m) return "";
+  return _NF_COLORS[m[1].trim().toLowerCase()] || "";
+}
+
+/* 숫자 자리(#0)가 없고 글자만 있는 구역이면 그 글자를 돌려준다. 아니면 null */
+function literalOnly(f) {
+  if (f === undefined || f === null) return null;
+  const body = f.replace(/\[[^\]]*\]/g, "").replace(/[_*]./g, "");
+  if (/[#0]/.test(body)) return null;
+  const m = body.match(/"([^"]*)"/);
+  if (m) return m[1];
+  const t = body.trim();
+  return t === "" ? "" : t;
+}
+
+function decimals(f) {
+  return ((f.split(".")[1] || "").match(/[0#]/g) || []).length;
+}
+
+/* ── 조건부 서식 재현 ────────────────────────────────────────────────────
+   엑셀의 빨강/파랑 그라디언트·노란 강조는 **값에 따라 바뀌므로** 틀에 색을
+   박아둘 수 없다. 그래서 틀에는 **규칙**만 담고(conds), 색은 여기서 값으로
+   계산한다. 엑셀에서 규칙을 바꾸고 틀만 다시 뜨면 화면도 따라온다.
+   재현 대상: 색조(3)·셀값(1)·수식(2, '=<셀> <비교> <숫자>' 형태만).
+   데이터막대·아이콘셋은 아직 미지원.       */
+
+function _inBox(r, c, areas) {
+  for (const [r1, c1, r2, c2] of areas || []) {
+    if (r >= r1 && r <= r2 && c >= c1 && c <= c2) return true;
+  }
+  return false;
+}
+
+function _hex2rgb(h) {
+  return [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+}
+function _mix(a, b, t) {
+  const A = _hex2rgb(a), B = _hex2rgb(b);
+  const v = A.map((x, i) => Math.round(x + (B[i] - x) * t));
+  return `rgb(${v[0]},${v[1]},${v[2]})`;
+}
+
+/* 색조 기준점 → 실제 경계값.
+   Type 1=최소, 2=최대, 0=숫자, 3=백분율, 4=수식, 5=백분위 */
+function _stopValue(st, vals) {
+  if (st.t === 1) return Math.min(...vals);
+  if (st.t === 2) return Math.max(...vals);
+  if (st.t === 0) return Number(st.v);
+  const lo = Math.min(...vals), hi = Math.max(...vals);
+  if (st.t === 3) return lo + (hi - lo) * (Number(st.v) / 100);
+  if (st.t === 5) {                       // 백분위
+    const s = [...vals].sort((a, b) => a - b);
+    const i = (s.length - 1) * (Number(st.v) / 100);
+    return s[Math.floor(i)] + (s[Math.ceil(i)] - s[Math.floor(i)]) * (i - Math.floor(i));
+  }
+  return Number(st.v);                    // 수식 등은 값 그대로 시도
+}
+
+function colorScaleFor(v, stops, vals) {
+  if (!vals.length || typeof v !== "number") return "";
+  const pts = stops.map(st => ({ v: _stopValue(st, vals), c: st.c }))
+                   .sort((a, b) => a.v - b.v);
+  if (v <= pts[0].v) return _mix(pts[0].c, pts[0].c, 0);
+  const last = pts[pts.length - 1];
+  if (v >= last.v) return _mix(last.c, last.c, 0);
+  for (let i = 0; i < pts.length - 1; i++) {
+    if (v >= pts[i].v && v <= pts[i + 1].v) {
+      const span = pts[i + 1].v - pts[i].v;
+      return _mix(pts[i].c, pts[i + 1].c, span ? (v - pts[i].v) / span : 0);
+    }
+  }
+  return "";
+}
+
+/* 셀값 규칙 — 엑셀 수식 문자열('=1000')에서 숫자만 뽑아 비교 */
+function _num(f) { const n = parseFloat(String(f).replace(/^=/, "")); return isNaN(n) ? null : n; }
+
+function cellValueHit(v, rule) {
+  if (typeof v !== "number") return false;
+  const a = _num(rule.f1), b = _num(rule.f2);
+  switch (rule.op) {
+    case "greater":      return a !== null && v >  a;
+    case "less":         return a !== null && v <  a;
+    case "greaterEqual": return a !== null && v >= a;
+    case "lessEqual":    return a !== null && v <= a;
+    case "equal":        return a !== null && v === a;
+    case "notEqual":     return a !== null && v !== a;
+    case "between":      return a !== null && b !== null && v >= Math.min(a,b) && v <= Math.max(a,b);
+    case "notBetween":   return a !== null && b !== null && (v < Math.min(a,b) || v > Math.max(a,b));
+    default:             return false;
   }
 }
 
-let colOrder = [];
-let es = null;
-let wasError = false;
-let lastMsgTs = Date.now();   // 마지막 SSE 메시지 수신 시각
-let sseWatchdogId = null;     // 무신호 감지 재연결 타이머
+/* 틀에서 온 원래 서식으로 되돌린다.
+   조건부 서식은 값에 따라 붙었다 떨어지는데, 떨어질 때 지워주지 않으면
+   한 번 빨개진 칸이 계속 빨간 채로 남는다.                              */
+function resetStyles(P) {
+  for (let r = 0; r < P.def.rows; r++) {
+    for (let c = 0; c < P.def.cols; c++) {
+      const td = P.cellEl[r] && P.cellEl[r][c];
+      if (!td) continue;
+      td.style.cssText = (td.dataset.base || "") + (P.valCss[r][c] || "");
+    }
+  }
+}
 
-// ── DIM 필터 1 대상 종목 **및 표시 순서** ────────────────────────────────────
-//  여기 적은 순서가 곧 화면 순서다(엑셀 행 순서와 무관).
-//  종목을 바꾸거나 순서를 바꾸려면 **이 배열만** 고치면 된다.
-//  DIM 필터를 끄면 원래 엑셀 순서로 되돌아간다.
+/* ── 수식(xlExpression) 규칙 ─────────────────────────────────────────────
+   엑셀 수식을 다 흉내낼 수는 없다. 이 통합문서가 실제로 쓰는 형태
+   **'=<셀참조> <비교> <숫자>'** 만 해석한다(틀의 32개 규칙 전부 이 모양).
+   참조는 규칙 적용범위의 좌상단 기준 상대참조라, 칸마다 그만큼 밀어서 읽는다. */
+function _colNum(s) {
+  let n = 0;
+  for (const ch of s.toUpperCase()) n = n * 26 + (ch.charCodeAt(0) - 64);
+  return n;
+}
+
+/* 구역의 엑셀 좌상단 (예: "B5:AC44" → [5, 2]) */
+function _paneTopLeft(pn) {
+  if (!pn._tl) {
+    const m = /^\$?([A-Za-z]+)\$?(\d+)\s*:/.exec(pn.range || "");
+    pn._tl = m ? [parseInt(m[2], 10), _colNum(m[1])] : [1, 1];
+  }
+  return pn._tl;
+}
+
+/* '=AA43 > 0' → {row, col, op, num}. 해석 못 하면 null (그 규칙은 안 그린다) */
+function parseExprRule(rule) {
+  if (rule._expr !== undefined) return rule._expr;
+  const m = /^=\s*\$?([A-Za-z]{1,3})\$?(\d+)\s*(<=|>=|<>|<|>|=)\s*(-?[\d.]+)\s*$/
+              .exec(String(rule.f1 || "").trim());
+  rule._expr = m ? { col: _colNum(m[1]), row: parseInt(m[2], 10),
+                     op: m[3], num: parseFloat(m[4]) } : null;
+  return rule._expr;
+}
+
+function exprHit(P, rule, r, c) {
+  const e = parseExprRule(rule);
+  if (!e) return false;
+  const box = (rule.areas || [])[0] || [0, 0, 0, 0];   // 적용범위 좌상단 = 수식 기준점
+  const [pr, pc] = _paneTopLeft(P.def);
+  // 상대참조: 이 칸이 기준점에서 밀린 만큼 참조도 민다
+  const rr = (e.row - pr) + (r - box[0]);
+  const cc = (e.col - pc) + (c - box[1]);
+  if (rr < 0 || cc < 0 || rr >= P.def.rows || cc >= P.def.cols) return false;
+  const v = P.curVal[rr] && P.curVal[rr][cc];
+  if (typeof v !== "number") return false;
+  if (v <= -2146000000 && v >= -2147500000) return false;   // Excel 오류값
+  switch (e.op) {
+    case ">":  return v >  e.num;
+    case "<":  return v <  e.num;
+    case ">=": return v >= e.num;
+    case "<=": return v <= e.num;
+    case "=":  return v === e.num;
+    case "<>": return v !== e.num;
+    default:   return false;
+  }
+}
+
+/* 한 구역의 모든 칸에 조건부 서식을 적용한다. 값이 바뀔 때마다 다시 계산. */
+function applyConds(P, getVal) {
+  const conds = P.def.conds || [];
+  if (!conds.length) return;
+  for (const rule of conds) {
+    if (rule.unsupported) continue;
+    // 이 규칙이 걸린 칸들을 모은다
+    const cells = [];
+    for (let r = 0; r < P.def.rows; r++) {
+      for (let c = 0; c < P.def.cols; c++) {
+        if (_inBox(r, c, rule.areas) && P.cellEl[r] && P.cellEl[r][c]) {
+          cells.push([r, c, getVal(r, c)]);
+        }
+      }
+    }
+    if (rule.type === 3) {                       // 색조
+      const nums = cells.map(x => x[2]).filter(v => typeof v === "number");
+      for (const [r, c, v] of cells) {
+        const bg = colorScaleFor(v, rule.stops || [], nums);
+        if (bg) P.cellEl[r][c].style.background = bg;
+      }
+    } else if (rule.type === 1 || rule.type === 2) {   // 셀값 / 수식
+      for (const [r, c, v] of cells) {
+        const hit = rule.type === 1 ? cellValueHit(v, rule)
+                                    : exprHit(P, rule, r, c);
+        if (hit && rule.css) {
+          rule.css.split(";").forEach(kv => {
+            const [k, val] = kv.split(":").map(x => (x || "").trim());
+            if (k && val) P.cellEl[r][c].style.setProperty(k, val);
+          });
+        }
+      }
+    }
+  }
+}
+
+/* ── 틀로 구역별 표 뼈대를 한 번만 만든다 ───────────────────────────── */
+function buildGrid(lay) {
+  layout = lay;
+  const pal  = lay.palette || [];
+  const host = document.getElementById("panes");
+  host.innerHTML = "";
+  panes = [];
+
+  (lay.panes || []).forEach((pn, pi) => {
+    // 엑셀 열 너비를 <colgroup> 으로 옮긴다. 숨긴 열은 0px 로 접는다.
+    //   ※ 열/행 숨김을 아예 빼버리면 조건부 서식의 좌표가 어긋난다.
+    //     자리는 남기고 크기만 0 으로 만든다.
+    const colw = pn.colw || [], colhide = pn.colhide || [];
+    const rowh = pn.rowh || [], rowhide = pn.rowhide || [];
+    let cg = "";
+    for (let c = 0; c < pn.cols; c++) {
+      const w = colhide[c] ? 0 : colw[c];
+      cg += `<col${w != null ? ` style="width:${w}px"` : ""}>`;
+    }
+
+    const rows = [];
+    for (let r = 0; r < pn.rows; r++) {
+      let tds = "";
+      for (let c = 0; c < pn.cols; c++) {
+        const m = (pn.cells[r] || [])[c] || {};
+        if (m.skip) continue;                       // 병합에 먹힌 칸
+        const style = m.s >= 0 ? pal[m.s] : "";
+        const cs = m.cs > 1 ? ` colspan="${m.cs}"` : "";
+        const rs = m.rs > 1 ? ` rowspan="${m.rs}"` : "";
+        // 조건부 서식이 풀렸을 때 되돌아갈 원래 서식을 같이 들고 있는다
+        const hid = (colhide[c] && (m.cs || 1) === 1) ? ' class="hidecol"' : "";
+        tds += `<td data-r="${r}" data-c="${c}"${cs}${rs}${hid}`
+             + ` data-base="${style.replace(/"/g, '&quot;')}"`
+             + (style ? ` style="${style}"` : "") + `></td>`;
+      }
+      const h = rowhide[r] ? 0 : rowh[r];
+      // 엑셀에서 숨긴 행은 표시해 둔다 — DIM 필터가 이 행을 되살리면 안 된다
+      const rst = rowhide[r] ? ' data-xlhidden="1" style="display:none"'
+                             : (h != null ? ` style="height:${h}px"` : "");
+      rows.push(`<tr data-r="${r}"${rst}>${tds}</tr>`);
+    }
+    const div = document.createElement("div");
+    div.className = "pane";
+    div.innerHTML = `<table class="grid"><colgroup>${cg}</colgroup>`
+                  + `<tbody>${rows.join("")}</tbody></table>`
+                  + `<div class="cap">${pn.name} · ${pn.range}</div>`;
+    host.appendChild(div);
+
+    // [행][열] → td 색인. 값 갱신 때 DOM 을 다시 훑지 않으려고 미리 잡아둔다.
+    const cellEl = [], prevVal = [], curVal = [], valCss = [], rowEl = [];
+    for (let r = 0; r < pn.rows; r++) {
+      cellEl.push([]); prevVal.push([]); curVal.push([]); valCss.push([]); rowEl.push(null);
+    }
+    div.querySelectorAll("td").forEach(td => {
+      cellEl[+td.dataset.r][+td.dataset.c] = td;
+    });
+    div.querySelectorAll("tr").forEach(tr => { rowEl[+tr.dataset.r] = tr; });
+    panes.push({ def: pn, el: div, cellEl, prevVal, curVal, valCss, rowEl });
+  });
+
+  // 테두리가 없는 자리에 깔리는 격자 = 엑셀 눈금선. 엑셀에서 끄면 화면도 끈다.
+  document.documentElement.style.setProperty(
+    "--gridline", lay.gridlines === false ? "transparent"
+                                          : (lay.gridline_color || "#d0d7de"));
+  document.getElementById("hFrame").textContent =
+    lay.sheet + " " + (lay.panes || []).map(p => p.range).join(" | ");
+  document.getElementById("hBuilt").textContent = lay.built_at || "-";
+  document.getElementById("infoBar").style.display = "";
+  document.getElementById("status").style.display = "none";
+  document.getElementById("gridWrap").style.display = "";
+}
+
+/* ── 값만 갈아 끼운다 (바뀐 칸만) ───────────────────────────────────────
+   /api/ssf/raw 는 원본 그리드(B2 기준) 하나다. 구역별 (row_off, col_off) 로
+   잘라 쓰기 때문에 구역이 늘어도 서버 쪽 읽기는 그대로다.            */
+function applyValues(d) {
+  if (!layout) return;
+  const vals = d.values || [];
+  for (const P of panes) {
+    const pn = P.def;
+    let changed = false;
+    for (let r = 0; r < pn.rows; r++) {
+      const row = vals[r + pn.row_off] || [];
+      for (let c = 0; c < pn.cols; c++) {
+        const td = P.cellEl[r] && P.cellEl[r][c];
+        if (!td) continue;                        // 병합에 먹힌 칸
+        const raw = row[c + pn.col_off];
+        P.curVal[r][c] = raw;                     // 조건부 서식 계산에 쓴다
+        if (raw === P.prevVal[r][c]) continue;    // 안 바뀐 칸은 건드리지 않음
+        P.prevVal[r][c] = raw;
+        changed = true;
+        const m = (pn.cells[r] || [])[c] || {};
+        const f = fmtCell(raw, m.nf);
+        td.textContent = f.t;
+        // 값에 따라 정해지는 서식 — 표시형식이 지정한 글자색([빨강]/[파랑])
+        // 맞춤은 틀이 이미 정해서 내려준다(build_layout 이 값 종류로 확정).
+        P.valCss[r][c] = f.c ? "; color:" + f.c : "";
+        td.style.cssText = (td.dataset.base || "") + P.valCss[r][c];
+      }
+    }
+    // 색조는 구역 전체 값의 최소/최대에 따라 달라지므로, 한 칸만 바뀌어도
+    // 그 규칙이 걸린 범위를 통째로 다시 칠한다.
+    // 조건이 풀린 칸은 원래 서식으로 돌아가야 하므로 먼저 전부 원복한다.
+    if (changed) { resetStyles(P); applyConds(P, (r, c) => P.curVal[r][c]); }
+  }
+  fillInfoBar(vals);
+  applyFilter();
+  document.getElementById("hUpdated").textContent = d.updated || "";
+  document.getElementById("liveDot").className = "dot live";
+}
+
+/* ── 상단 정보 바 ────────────────────────────────────────────────────────
+   SSF MM 화면과 같은 항목을 같은 자리에 보여준다. 값은 이미 받아 둔
+   원본 그리드(B2 기준)에서 그대로 꺼내 쓰므로 추가 요청이 없다.
+     C2 BaseDate · C3 Ytd · F2 I/R · I2 Expiry1 · I3 Expiry2
+     V3 Delta Alert · W3 Excel Updated   (2026-09-01 N열 신설로 U/V→V/W)                                    */
+const _BAR = [
+  ["hBaseDate", 0, 1, "date"], ["hYtd", 1, 1, "date"], ["hIr",   0, 4, "pct"],
+  ["hExp1",     0, 7, "date"], ["hExp2", 1, 7, "date"],
+  ["hU3",       1, 20, "raw"], ["hV3",  1, 21, "raw"],
+];
+
+function fillInfoBar(vals) {
+  for (const [id, r, c, kind] of _BAR) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    const v = (vals[r] || [])[c];
+    let t = "";
+    if (v !== undefined && v !== null && v !== "") {
+      if (kind === "date")     t = String(v).slice(0, 10);
+      else if (kind === "pct") t = typeof v === "number" ? (v * 100).toFixed(2) + "%" : String(v);
+      else                     t = typeof v === "number"
+                                   ? (v === 0 ? "-" : Math.round(v).toLocaleString())
+                                   : String(v).slice(0, 19);
+    }
+    el.textContent = t || "-";
+  }
+}
+
+/* ── DIM 필터 1 대상 종목 **및 표시 순서** ────────────────────────────────
+   여기 적은 순서가 곧 화면 순서다(엑셀 행 순서와 무관).
+   종목을 바꾸거나 순서를 바꾸려면 **이 배열만** 고치면 된다.
+   필터를 끄면 원래 엑셀 순서로 되돌아간다.  (기존 SSF MM 과 같은 목록)  */
 const DIM1_ORDER = [
   "326030", // 1  SK바이오팜
   "010950", // 2  S-Oil
@@ -169,27 +556,7 @@ const DIM1_ORDER = [
 const DIM_STOCKS = new Set(DIM1_ORDER);                        // 소속 판정용
 const DIM1_RANK  = new Map(DIM1_ORDER.map((c, i) => [c, i]));  // 정렬 순위
 
-let filterMode = 0; // 0=전체, 1=DIM만, 2=비DIM만
-
-// stripe 배경 제외 컬럼: ColorScale(F/R/S/AB) + MM Spread Alert + Ex1/Ex2 Spread
-const STRIPE_SKIP_CIDX = new Set([0, 1, 4, 10, 17, 18, 21, 22, 24, 25, 27]);
-
-// 굵은 세로선(오른쪽 테두리) 적용 컬럼
-const VLINE_CIDX = new Set([1, 3, 4, 6, 7, 10, 11, 13, 14, 16, 18, 19, 20, 22, 23, 25]);
-
-// === idx(raw) 섹션 표시용 (ssf_mm2와 동일) ===
-const GRAY_HDRS      = new Set(["IdxCode", "IndexCode", "IndexName", "Fund", "Udly"]);
-const VLINE_HDRS     = new Set(["Fund", "Volume", "Udly"]);
-const VLINE_BOTH_HDRS= new Set(["△Shares"]);
-
-function setStripe(tr, isOdd) {
-  tr.querySelectorAll("td").forEach((td, i) => {
-    const cidx = colOrder[i]?.cidx;
-    if (cidx !== undefined && !STRIPE_SKIP_CIDX.has(cidx)) {
-      td.style.background = isOdd ? "#fff3e0" : "";
-    }
-  });
-}
+let filterMode = 0;   // 0=전체, 1=DIM만, 2=비DIM만
 
 function toggleFilter(mode) {
   filterMode = (filterMode === mode) ? 0 : mode;
@@ -198,271 +565,80 @@ function toggleFilter(mode) {
   applyFilter();
 }
 
-// DIM1 필터일 때만 DIM1_ORDER 순서로 행을 재배치한다(그 외에는 원래 엑셀 순서).
-//  · 원래 순서는 최초 1회 data-ord 로 기억해 두었다가 그대로 되돌린다.
-//  · 셀 갱신은 id(c-sid-ri-cidx)로 찾으므로 행을 옮겨도 실시간 반영에 지장 없다.
-function reorderRows() {
-  const tbody = document.getElementById("tbody");
+/* 종목 행인지 — 첫 칸이 6자리 코드면 종목, 아니면 구분행·소계·합계행이다.
+   기존 화면의 sep-row/total-row 판정을 틀 화면에서 값으로 대신한다. */
+/* 종목코드 정규화 — 엑셀이 코드를 텍스트로 주면 "010950", 숫자로 주면 10950
+   으로 온다. 앞자리 0 이 날아가면 DIM 목록과 안 맞으므로 6자리로 채운다. */
+function normCode(v) {
+  if (typeof v === "number" && Number.isInteger(v) && v >= 0 && v < 1000000) {
+    return String(v).padStart(6, "0");
+  }
+  return String(v ?? "").trim();
+}
+
+function stockCodeOf(P, r) {
+  const s = normCode(P.curVal[r] && P.curVal[r][0]);
+  return /^\d{6}$/.test(s) ? s : "";
+}
+
+/* DIM1 필터일 때만 DIM1_ORDER 순서로 행을 재배치한다(그 외에는 엑셀 순서).
+   행을 옮겨도 셀 참조(P.cellEl)는 인덱스로 잡아 두었으므로 실시간 반영과
+   조건부 서식 좌표에 지장이 없다. */
+function reorderRows(P) {
+  const tbody = P.el.querySelector("tbody");
   if (!tbody) return;
-  const rows = Array.from(tbody.children);
-  rows.forEach((tr, i) => { if (tr.dataset.ord === undefined) tr.dataset.ord = i; });
-
   const rank = tr => {
-    if (filterMode !== 1) return Number(tr.dataset.ord);
-    const code = tr.querySelector("td")?.textContent.trim() || "";
-    const r = DIM1_RANK.get(code);
+    const r = Number(tr.dataset.r);
+    if (r === 0) return -1;                         // 헤더행은 늘 맨 위
+    if (filterMode !== 1) return r;                 // 원래 엑셀 순서
+    const k = DIM1_RANK.get(stockCodeOf(P, r));
     // DIM1 밖(구분행·합계행 포함)은 뒤로 — 어차피 필터 중엔 숨겨진다
-    return r === undefined ? DIM1_ORDER.length + Number(tr.dataset.ord) : r;
+    return k === undefined ? DIM1_ORDER.length + r : k;
   };
-
+  const rows   = Array.from(tbody.children);
   const sorted = rows.slice().sort((a, b) => rank(a) - rank(b));
-  if (sorted.every((tr, i) => tr === rows[i])) return;   // 이미 그 순서면 DOM 손대지 않음
+  if (sorted.every((tr, i) => tr === rows[i])) return;   // 그대로면 DOM 손대지 않음
   const frag = document.createDocumentFragment();
   sorted.forEach(tr => frag.appendChild(tr));
   tbody.appendChild(frag);
 }
 
 function applyFilter() {
-  // DIM 필터(1/2) 사용 시 우측 idx 표 숨김 → 전체 폭 축소
-  const idxWrap = document.getElementById("idxWrap");
-  if (idxWrap) idxWrap.style.display = filterMode === 0 ? "" : "none";
-  reorderRows();                       // 줄무늬 계산 전에 순서를 먼저 확정
-  const rows = document.querySelectorAll("#tbody tr");
-  let visIdx = 0;
-  rows.forEach(tr => {
-    if (tr.classList.contains("sep-row") || tr.classList.contains("total-row")) {
-      tr.style.display = filterMode === 0 ? "" : "none";
-      return;
+  const P = panes.find(p => p.def.name === "main");
+  const I = panes.find(p => p.def.name === "idx");
+  if (!P) return;
+
+  // DIM 필터 중에는 오른쪽 지수 구역을 접어 폭을 줄인다 (기존 화면과 같음)
+  if (I) I.el.style.display = filterMode === 0 ? "" : "none";
+
+  reorderRows(P);
+
+  for (let r = 0; r < P.def.rows; r++) {
+    const tr = P.rowEl[r];
+    if (!tr || tr.dataset.xlhidden === "1") continue;   // 엑셀에서 숨긴 행은 그대로
+    if (filterMode === 0 || r === 0) { tr.style.display = ""; continue; }
+
+    const code = stockCodeOf(P, r);
+    if (!code) { tr.style.display = "none"; continue;   // 구분행·소계·합계
     }
-    if (filterMode === 0) {
-      tr.style.display = "";
-      tr.dataset.stripe = "";
-      setStripe(tr, false);
-      return;
-    }
-    const tds = tr.querySelectorAll("td");
-    const code = tds[0] ? tds[0].textContent.trim() : "";
-    const name = tds[1] ? tds[1].textContent.trim() : "";
-    const inDim = DIM_STOCKS.has(code);
+    const name = String(P.curVal[r][1] ?? "").trim();
     // DIM 필터 2: SK하이닉스·삼성전자 주식선물(각 2종) 제외
-    const isDim2Exclude = filterMode === 2 && (name.includes("하이닉스") || name.includes("삼성전자"));
-    const show = !isDim2Exclude && (filterMode === 1 ? inDim : !inDim);
+    const dim2Exclude = filterMode === 2 &&
+                        (name.includes("하이닉스") || name.includes("삼성전자"));
+    const show = !dim2Exclude &&
+                 (filterMode === 1 ? DIM_STOCKS.has(code) : !DIM_STOCKS.has(code));
     tr.style.display = show ? "" : "none";
-    const isOdd = show && visIdx % 2 === 1;
-    tr.dataset.stripe = isOdd ? "odd" : "";
-    setStripe(tr, isOdd);
-    if (show) visIdx++;
-  });
-}
-
-
-async function loadFull() {
-  try {
-    const res = await fetch("/api/dashboard");
-    if (!res.ok) { setTimeout(loadFull, 2000); return; }
-    const d = await res.json();
-    if (d.error) { setTimeout(loadFull, 2000); return; }
-    buildTable(d);
-    connectStream();
-  } catch(e) {
-    document.getElementById("status").textContent = "서버 연결 실패, 재시도 중...";
-    setTimeout(loadFull, 2000);
   }
 }
 
-function buildTable(d) {
-  // MM sections only (main / sum1 / sum2) — idx는 ssf_mm2.html에서 표시
-  const mmSections = d.sections.filter(s => !s.raw);
-  const firstSec   = mmSections[0];
+/* ── Delta 소리 알림 ─────────────────────────────────────────────────────
+   지수 구역의 Delta 절대값이 임계를 넘으면 삐 소리. 기존 SSF MM 과 같은 규칙.
+   지수 구역은 섹션이 여러 개고 섹션마다 열 구성이 달라, 헤더행에서 'Delta'
+   열 위치를 찾아 그 아래부터 그 열을 본다.                              */
+const DELTA_ALERT_TH = 100;                          // 절대값 임계
+const DELTA_ALERT_EXCLUDE = new Set(["코스닥150"]);   // 소리 제외 종목(공백무시)
+let _soundOn = true, _wasDeltaAlert = false, _lastBeep = 0;   // 디폴트 ON
 
-  colOrder = firstSec.cols.map(([cidx, hdr, sub]) => ({ cidx, hdr, sub: sub || "" }));
-  numCidx  = new Set(firstSec.num_cidx);
-
-  document.getElementById("hBaseDate").textContent = d.header.base_date;
-  document.getElementById("hYtd").textContent      = d.header.ytd;
-  document.getElementById("hIr").textContent       = d.header.ir;
-  document.getElementById("hExp1").textContent     = d.header.exp1;
-  document.getElementById("hExp2").textContent     = d.header.exp2;
-  const alertEl = document.getElementById("hU3");
-  alertEl.textContent = d.header.u3;
-  alertEl.className = d.header.u3 === "Y" ? "delta-alert-y" : "delta-alert-n";
-  document.getElementById("hV3").textContent       = d.header.v3;
-  document.getElementById("hUpdated").textContent  = d.updated;
-
-  const tw = document.getElementById("tableWrap");
-  const savedLeft = tw ? tw.scrollLeft : 0;
-  const savedTop  = tw ? tw.scrollTop  : 0;
-
-  // Amt Shr1 / Amt Shr2 → "Amt Shr" colspan=2 으로 묶기
-  const AMT_SHR_CIDX = new Set([5, 6]);
-  let theadHtml = "<tr>";
-  let i = 0;
-  while (i < colOrder.length) {
-    const c = colOrder[i];
-    if (c.cidx === 5) {
-      const vs = VLINE_CIDX.has(6) ? ' style="border-right:1px solid #000"' : "";
-      theadHtml += `<th colspan="2"${vs}>Amount<br>(Shares)</th>`;
-      i += 2; // cidx 5, 6 함께 소비
-    } else {
-      const cls = c.cidx === 13 ? ' class="diff-hdr"' : "";
-      const vs  = VLINE_CIDX.has(c.cidx) ? ' style="border-right:1px solid #000"' : "";
-      const raw = c.sub || c.hdr;
-      // MTM PnL(25) / Theo PnL(26) 는 1줄, 나머지는 첫 공백에서 2줄
-      const label = (c.cidx === 25 || c.cidx === 26) ? raw : raw.replace(" ", "<br>");
-      theadHtml += `<th${cls}${vs}>${label}</th>`;
-      i++;
-    }
-  }
-  theadHtml += "</tr>";
-  document.getElementById("thead").innerHTML = theadHtml;
-
-  let html = "";
-  for (let si = 0; si < mmSections.length; si++) {
-    const sec = mmSections[si];
-    for (let ri = 0; ri < sec.rows.length; ri++) {
-      const meta = sec.row_meta[ri];
-      if (meta.sep) {
-        html += `<tr class="sep-row"><td colspan="${colOrder.length}"></td></tr>`;
-        continue;
-      }
-      const row = sec.rows[ri];
-      const lastPrice = parseFloat((row["2"]?.v || "0").replace(/,/g, "")) || 0;
-      // const isDim = DIM_STOCKS.has(row["0"]?.v || "");
-      if (meta.total) {
-        // 합계: 앞 2칼럼(Stock+StockName) 병합, 라벨 가운데 정렬
-        const labelVal = [0, 1].map(c => row[String(c)]?.v || "").find(x => String(x).trim() !== "") || "";
-        let h = `<tr class="total-row"><td colspan="2" style="background:#e2efda;text-align:center;border-right:1px solid #000">${labelVal}</td>`;
-        for (let k = 2; k < colOrder.length; k++) {
-          const cidx = colOrder[k].cidx;
-          const cell = row[String(cidx)] || { v: "", color: "" };
-          h += makeTd(sec.id, ri, cidx, cell, lastPrice, true);
-        }
-        html += h + "</tr>";
-      } else {
-        html += `<tr>`;
-        for (const { cidx } of colOrder) {
-          const cell = row[String(cidx)] || { v: "", color: "" };
-          html += makeTd(sec.id, ri, cidx, cell, lastPrice, false);
-        }
-        html += "</tr>";
-      }
-    }
-    // 섹션 간 구분선 (마지막 섹션 제외)
-    if (si < mmSections.length - 1) {
-      html += `<tr class="sep-row"><td colspan="${colOrder.length}"></td></tr>`;
-    }
-  }
-
-  document.getElementById("tbody").innerHTML = html;
-
-  buildIdxTables(d);
-
-  document.getElementById("status").style.display    = "none";
-  document.getElementById("infoBar").style.display   = "flex";
-  document.getElementById("tableWrap").style.display = "flex";
-
-  lockColWidths();
-
-  // 재빌드(재연결 등) 후 행·idx(#idxWrap)를 현재 DIM 필터 상태에 항상 재동기화
-  // → 필터 풀림 + idx만 숨김 채 남는 불일치 방지
-  applyFilter();
-
-  if (tw) { tw.scrollLeft = savedLeft; tw.scrollTop = savedTop; }
-}
-
-// idx(raw) 섹션 표 → 우측 #idxWrap (ssf_mm2 로직 포팅)
-function buildIdxTables(d) {
-  const idxSections = d.sections.filter(s => s.raw);
-  let html = "";
-  for (const sec of idxSections) {
-    const rows = sec.rows;
-    if (!rows.length) continue;
-
-    const headerVals = sec.has_header ? rows[0].map(c => c.v) : (sec.header || []);
-    const grayCi  = new Set();
-    const vlineCi = new Set();
-    let   deltaCi = -1;   // Delta 칼럼 위치(소리 알림용)
-    headerVals.forEach((h, i) => {
-      const name = String(h).trim();
-      if (GRAY_HDRS.has(name))  grayCi.add(i);
-      if (VLINE_HDRS.has(name)) vlineCi.add(i);
-      if (VLINE_BOTH_HDRS.has(name)) { vlineCi.add(i); if (i > 0) vlineCi.add(i - 1); }
-      if (name === "Delta") deltaCi = i;
-    });
-    if (sec.id === "idx6") headerVals.forEach((h, i) => {
-      if (["Delta", "Gamma", "Vol Score", "Sprd Score"].includes(String(h).trim())) vlineCi.add(i);
-    });
-    if (sec.id === "idx2" || sec.id === "idxS") grayCi.add(0);
-    if (sec.id === "idx2" || sec.id === "idxS" || sec.id === "idx7") vlineCi.add(0);
-
-    const startRow  = sec.has_header ? 1 : 0;
-    const theadHtml = headerVals.length
-      ? "<thead><tr>" + headerVals.map((h, i) =>
-          `<th${vlineCi.has(i) ? ' style="border-right:1px solid #000"' : ''}>${h}</th>`).join("") + "</tr></thead>"
-      : "";
-
-    const isIdx7 = sec.id === "idx7";
-    const SUBHDR_VALS = new Set(["△Amount", "Strike", "Theo PnL", "MTM PnL"]);
-    let tbody = "";
-    for (let ri = startRow; ri < rows.length; ri++) {
-      const row = rows[ri];
-      const isTotal = String((row[0] && row[0].v) || "").trim() === "합계";
-      if (isTotal) {
-        const span = Math.min(3, row.length);
-        const mergeVline = vlineCi.has(span - 1) ? ";border-right:1px solid #000" : "";
-        let cells = `<td colspan="${span}" style="background:#e2efda;text-align:center;box-shadow:inset 0 1px 0 #000${mergeVline}">합계</td>`;
-        for (let ci = span; ci < row.length; ci++) {
-          const vl = vlineCi.has(ci) ? "border-right:1px solid #000;" : "";
-          cells += `<td id="c-${sec.id}-${ri}-${ci}" style="background:#fff;box-shadow:inset 0 1px 0 #000;${vl}">${(row[ci] && row[ci].v) || ""}</td>`;
-        }
-        tbody += `<tr class="total-row">${cells}</tr>`;
-        continue;
-      }
-      const isCostRow = row.some(c => String((c && c.v) || "").trim() === "Cost");
-      const u0 = String((row[0] && row[0].v) || "").trim();
-      const topLine    = isCostRow || (sec.id === "idx6" && (u0 === "KSQ150" || ri === rows.length - 1));
-      const bottomLine = isCostRow || (sec.id === "idx3" && u0 === "K2G01P");
-      const _sh = [];
-      if (topLine)    _sh.push("inset 0 1px 0 #000");
-      if (bottomLine) _sh.push("inset 0 -1px 0 #000");
-      const boxShadow = _sh.length ? `box-shadow:${_sh.join(",")}` : "";
-      // 소리 알림 제외 종목(IdxName 기준, 공백 무시) → Delta 스캔 대상에서 뺌
-      const _rowName = String((row[1] && row[1].v) || "").replace(/\s/g, "");
-      const _noAlert = DELTA_ALERT_EXCLUDE.has(_rowName);
-      tbody += "<tr>" + row.map((cell, ci) => {
-        const v     = cell.v;
-        // idx6 병합: 앞 칸이 "Avg"면(AI:AJ 병합) 이 칸은 그리지 않음
-        if (sec.id === "idx6" && row[ci - 1] && String(row[ci - 1].v).trim() === "Avg") return "";
-        const bg    = cell.bg || "";
-        const alert = ci === 0 && v === "Alert";
-        const avgMerge = sec.id === "idx6" && String(v).trim() === "Avg";   // 이 칸을 2칸 병합
-        let style   = "";
-        const gray  = grayCi.has(ci) && !(isCostRow && ci < 2);
-        if (sec.id === "idx5" && SUBHDR_VALS.has(v)) style = "background:#DEE7ED;color:#000;font-weight:bold;text-align:center;box-shadow:" + ((v === "Theo PnL" || v === "MTM PnL") ? "inset 0 1px 0 #000" : "inset 0 1px 0 #000,inset 0 -1px 0 #000");
-        else if (isIdx7 && ci === 0) style = "background:#DEE7ED;color:#000;font-weight:bold";
-        else if (alert)         style = "background:#ffff00;color:#cc0000;font-weight:bold;text-align:center";
-        else if (bg)            style = `background:${bg}`;
-        else if (gray)          style = "background:#D9D9D9";
-        if (avgMerge)           style += (style ? ";" : "") + "text-align:center;font-weight:bold;background:#DEE7ED;border-bottom:1px solid #000";
-        if (vlineCi.has(ci) && !(isCostRow && String(v).trim() === "Cost"))
-                                style += (style ? ";" : "") + "border-right:1px solid #000";
-        if (boxShadow)          style += (style ? ";" : "") + boxShadow;   // 행 상단선(윗줄) 유지 — Avg 셀 포함
-        const grayAttr = gray ? ' data-gray="1"' : "";
-        const dAttr = (ci === deltaCi && !_noAlert) ? ' data-delta="1"' : "";
-        const cspan = avgMerge ? ' colspan="2"' : "";
-        return `<td id="c-${sec.id}-${ri}-${ci}"${cspan}${grayAttr}${dAttr}${style ? ` style="${style}"` : ""}>${v}</td>`;
-      }).join("") + "</tr>";
-    }
-
-    html += `<div class="table-section"><table>${theadHtml}<tbody>${tbody}</tbody></table></div>`;
-  }
-  document.getElementById("idxWrap").innerHTML = html;
-}
-
-// ── Delta 소리 알림: idx Delta(td[data-delta]) 절대값 > 임계면 삐 소리 ──
-const DELTA_ALERT_TH = 100;                 // 절대값 임계
-const DELTA_ALERT_EXCLUDE = new Set(["코스닥150"]);   // 소리 제외 종목(IdxName, 공백무시)
-let _soundOn = true, _wasDeltaAlert = false, _lastBeep = 0;   // 디폴트 ON, 버튼으로 OFF
 function beep() {
   try {
     const ctx = beep._c || (beep._c = new (window.AudioContext || window.webkitAudioContext)());
@@ -475,27 +651,43 @@ function beep() {
     o.start(); o.stop(ctx.currentTime + 0.35);
   } catch (e) {}
 }
+
 function toggleSound() {
   _soundOn = !_soundOn;
   const b = document.getElementById("soundBtn");
-  if (b) { b.textContent = _soundOn ? "🔔 소리 ON" : "🔔 소리 OFF"; b.style.color = _soundOn ? "#e67e22" : ""; }
+  if (b) {
+    b.textContent = _soundOn ? "🔔 소리 ON" : "🔔 소리 OFF";
+    b.style.color = _soundOn ? "#e67e22" : "";
+  }
   if (_soundOn) beep();   // 켤 때 오디오 활성화(브라우저 autoplay 해제) + 테스트음
 }
+
 function checkDeltaAlert() {
   if (!_soundOn) { _wasDeltaAlert = false; return; }
-  let hit = false;
-  const cells = document.querySelectorAll('#idxWrap td[data-delta="1"]');
-  for (const td of cells) {
-    const n = parseFloat(String(td.textContent).replace(/,/g, ""));
-    if (!isNaN(n) && Math.abs(n) > DELTA_ALERT_TH) { hit = true; break; }
+  const P = panes.find(p => p.def.name === "idx");
+  if (!P) return;
+
+  let hit = false, dcol = -1;
+  for (let r = 0; r < P.def.rows && !hit; r++) {
+    for (let c = 0; c < P.def.cols; c++) {              // 헤더행이면 열 위치 갱신
+      if (String(P.curVal[r][c] ?? "").trim() === "Delta") dcol = c;
+    }
+    if (dcol < 0) continue;
+    const name = String(P.curVal[r][1] ?? "").replace(/\s/g, "");
+    if (DELTA_ALERT_EXCLUDE.has(name)) continue;
+    const v = P.curVal[r][dcol];
+    if (typeof v !== "number") continue;
+    if (v <= -2146000000 && v >= -2147500000) continue;  // Excel 오류값(CVErr)
+    if (Math.abs(v) > DELTA_ALERT_TH) hit = true;
   }
   const now = Date.now();
-  if (hit && (!_wasDeltaAlert || now - _lastBeep > 60000)) { _lastBeep = now; beep(); }  // 넘는 순간 + 지속시 1분마다
+  // 넘는 순간 한 번, 계속 넘어 있으면 1분마다
+  if (hit && (!_wasDeltaAlert || now - _lastBeep > 60000)) { _lastBeep = now; beep(); }
   _wasDeltaAlert = hit;
 }
-setInterval(checkDeltaAlert, 2000);   // 2초마다 현재 Delta 스캔(전체/증분 업데이트 모두 커버)
+setInterval(checkDeltaAlert, 2000);
 
-// 디폴트 ON이라도 브라우저 autoplay 정책상 첫 사용자 상호작용 전엔 소리가 막힘.
+// 디폴트 ON 이라도 브라우저 autoplay 정책상 첫 사용자 상호작용 전엔 소리가 막힌다.
 // 최초 클릭/키 입력 시 AudioContext 활성화(한 번만).
 function _unlockAudio() {
   try {
@@ -508,287 +700,53 @@ function _unlockAudio() {
 window.addEventListener("pointerdown", _unlockAudio);
 window.addEventListener("keydown", _unlockAudio);
 
-// 컬럼 폭을 빌드 시점(전체 행) 기준으로 고정 → DIM 필터로 행 숨겨도 폭 불변. Diff(cidx 13)는 1.2배.
-function lockColWidths() {
-  const table = document.getElementById("mmTable");
-  if (!table) return;
-  // 재측정 전 이전 고정폭 초기화 → 자연폭 기준으로 다시 측정(재연결 반복 시 폭 누적 방지)
-  table.style.tableLayout = "auto";
-  table.style.width = "";
-  table.style.minWidth = "";
-  table.style.maxWidth = "";
-  const oldCg = table.querySelector("colgroup");
-  if (oldCg) oldCg.remove();
-  let row = null;
-  for (const tr of document.getElementById("tbody").querySelectorAll("tr")) {
-    if (!tr.classList.contains("sep-row") && !tr.classList.contains("total-row")) { row = tr; break; }
-  }
-  if (!row) return;
-  const tds = row.children;
-  if (tds.length !== colOrder.length) return;
-  const cg = document.createElement("colgroup");
-  let total = 0;
-  for (let k = 0; k < tds.length; k++) {
-    let w = tds[k].getBoundingClientRect().width;
-    if (colOrder[k] && colOrder[k].cidx === 13) w *= 1.2;
-    w = Math.round(w);
-    const col = document.createElement("col");
-    col.style.width = w + "px";
-    cg.appendChild(col);
-    total += w;
-  }
-  table.insertBefore(cg, table.firstChild);
-  table.style.tableLayout = "fixed";
-  // 표 전체 폭도 픽셀로 못박음 → flex 레이아웃/필터로 행 숨겨도 폭 불변
-  table.style.width = total + "px";
-  table.style.minWidth = total + "px";
-  table.style.maxWidth = total + "px";
+function fail(msg) {
+  const st = document.getElementById("status");
+  st.textContent = msg;
+  st.className = "err";
+  st.style.display = "";
+  document.getElementById("liveDot").className = "dot error";
 }
 
-// 실시간 갱신으로 셀 내용이 잠긴 폭보다 넓어지면(예: 장중 PnL 자릿수 증가) 열 폭 재측정.
-// 넘치는 셀이 하나라도 있을 때만 재잠금 → 평소엔 안정(폭 흔들림 없음), 필요 시에만 확장.
-function maybeRelockWidths() {
-  const tbody = document.getElementById("tbody");
-  if (!tbody) return;
-  for (const tr of tbody.children) {
-    if (tr.classList.contains("sep-row")) continue;
-    for (const td of tr.children) {
-      if (td.scrollWidth > td.clientWidth + 2) { lockColWidths(); return; }
+async function loadLayout() {
+  try {
+    const res = await fetch("/api/ssf/layout");
+    if (res.status === 404) {
+      fail("틀이 없습니다. 서버에서 build_layout.py 를 실행해 틀을 먼저 만드세요.");
+      return false;
     }
+    if (!res.ok) { fail("틀을 불러오지 못했습니다 (HTTP " + res.status + ")"); return false; }
+    buildGrid(await res.json());
+    return true;
+  } catch (e) {
+    fail("틀 요청 실패: " + e);
+    return false;
   }
 }
 
-// F=4, R=16, S=17, AB=26 — ColorScale 그라디언트 적용 컬럼
-const CS_CIDX = new Set([4, 16, 17, 26]);
-
-// 주식 호가 틱 단위 (common.py STOCK_TICK_TABLE 동일)
-function getStockTick(price) {
-  if (price <    2000) return 1;
-  if (price <    5000) return 5;
-  if (price <   20000) return 10;
-  if (price <   50000) return 50;
-  if (price <  200000) return 100;
-  if (price <  500000) return 500;
-  return 1000;
-}
-
-const SPREAD_CIDX = new Set([20, 21, 23, 24]);
-
-function spreadStyle(sp, lastPrice) {
-  const tick = getStockTick(lastPrice);
-  if (sp > 0)            return { bg: "#ffff00", color: "#cc0000", fw: "bold" };
-  if (sp + tick > 0)     return { bg: "",        color: "#cc0000", fw: "bold" };
-  return                          { bg: "",        color: "",        fw: ""     };
-}
-
-function applySpreadStyle(td, sp, lastPrice) {
-  const s = spreadStyle(sp, lastPrice);
-  td.style.background = s.bg;
-  td.style.color      = s.color;
-  td.style.fontWeight = s.fw;
-}
-
-function makeTd(sid, ri, cidx, cell, lastPrice, isTotal) {
-  const styles = [];
-  const align = cidx === 10 ? "center" : (numCidx.has(cidx) ? "right" : "left");
-  styles.push(`text-align:${align}`);
-
-  // Stock / StockName 회색 배경 (Excel #D9D9D9)
-  if (cidx === 0 || cidx === 1) styles.push("background:#D9D9D9");
-
-  // 굵은 세로선 (지정 컬럼 오른쪽)
-  if (VLINE_CIDX.has(cidx)) styles.push("border-right:1px solid #000");
-
-  // Change(%) 색상: 양수 빨강, 음수 파랑 (Excel 서식 동일)
-  if (cidx === 3) {
-    const n = parseFloat(String(cell.v).replace("%", "")) || 0;
-    if (n > 0)      styles.push("color:#ff0000");
-    else if (n < 0) styles.push("color:#0000ff");
-  }
-
-  // △Shares 색상: 음수 빨강, 양수 검정 (cidx 12)
-  if (cidx === 12) {
-    const n = parseFloat(String(cell.v).replace(/,/g, "")) || 0;
-    styles.push(n < 0 ? "color:#ff0000" : "color:#000");
-  }
-
-  // Amount(Shares) 음수 빨강 + 두 칸 동일 너비(8자리 수용) (cidx 5, 6)
-  if (cidx === 5 || cidx === 6) {
-    const n = parseFloat(String(cell.v).replace(/,/g, "")) || 0;
-    if (n < 0) styles.push("color:#ff0000");
-    styles.push("width:56px;min-width:56px;max-width:56px");
-  }
-
-  // Theo Basis 너비 ~1.2배 (cidx 19, 22)
-  if (cidx === 19 || cidx === 22) styles.push("min-width:50px");
-
-  // ColorScale 배경 (F/Q/R/AA열)
-  if (CS_CIDX.has(cidx) && cell.bg) {
-    styles.push(`background:${cell.bg}`);
-  }
-
-  // MM Spread Alert (cidx 10 = "MM Spread")
-  if (cidx === 10 && cell.v === "Alert") {
-    styles.push("background:#ffff00");
-    styles.push("color:#cc0000");
-    styles.push("font-weight:bold");
-  }
-
-  // Spread Alert (Ex1 B-Sp/S-Sp, Ex2 B-Sp/S-Sp)
-  if (SPREAD_CIDX.has(cidx)) {
-    const s = spreadStyle(parseFloat(cell.v.replace(/,/g, "")) || 0, lastPrice || 0);
-    if (s.bg)    styles.push(`background:${s.bg}`);
-    if (s.color) styles.push(`color:${s.color}`);
-    if (s.fw)    styles.push(`font-weight:${s.fw}`);
-  }
-
-  // 합계 행: "합계" 셀만 녹색, 나머지는 회색 (마지막에 push하여 배경 override)
-  if (isTotal) {
-    styles.push(`background:${String(cell.v).trim() === "합계" ? "#e2efda" : "#fff"}`);
-  }
-
-  return `<td id="c-${sid}-${ri}-${cidx}" style="${styles.join(";")}">${cell.v}</td>`;
-}
-
-function connectStream() {
-  if (es) es.close();
-  lastMsgTs = Date.now();
-  es = new EventSource("/api/stream");
-
-  es.onopen = () => {
-    lastMsgTs = Date.now();
-    document.getElementById("liveDot").className = "dot";
-    if (wasError) {
-      wasError = false;
-      fetch("/api/dashboard").then(r => r.ok ? r.json() : null)
-        .then(d => { if (d && !d.error) buildTable(d); }).catch(() => {});
+async function poll() {
+  try {
+    const res = await fetch("/api/ssf/raw");
+    if (res.ok) {
+      const d = await res.json();
+      if (d.error) document.getElementById("liveDot").className = "dot error";
+      // 서버 콘솔에서 'y' 로 틀을 다시 뜨면 layout_built 가 바뀐다.
+      // 그때만 틀을 다시 받아 표를 새로 짠다 — 평소엔 값만 갈아끼운다.
+      else if (layoutBuilt !== null && d.layout_built && d.layout_built !== layoutBuilt) {
+        layoutBuilt = d.layout_built;
+        loadLayout().then(ok => { if (ok) applyValues(d); });
+      }
+      else { layoutBuilt = d.layout_built ?? layoutBuilt; applyValues(d); }
     } else {
-      // 재연결 없이도 full_data의 updated 동기화
-      fetch("/api/dashboard").then(r => r.ok ? r.json() : null)
-        .then(d => { if (d && !d.error) document.getElementById("hUpdated").textContent = d.updated; })
-        .catch(() => {});
+      document.getElementById("liveDot").className = "dot error";
     }
-  };
-
-  es.onmessage = (e) => {
-    lastMsgTs = Date.now();
-    const d = JSON.parse(e.data);
-    if (d.type === "connected") { setMonState(d.running); return; }
-    if (d.type === "monitor_paused")  { setMonState(false); return; }
-    if (d.type === "monitor_resumed") { setMonState(true);  return; }
-    applyChanges(d.cells, d.updated, d.header);
-  };
-
-  es.onerror = () => {
+  } catch (e) {
     document.getElementById("liveDot").className = "dot error";
-    wasError = true;
-  };
-
-  // 무신호 감지 → 자동 재연결 (서버는 ~1초마다 push하므로 12초 무신호면 연결 죽은 것)
-  if (!sseWatchdogId) {
-    sseWatchdogId = setInterval(() => {
-      if (Date.now() - lastMsgTs > 12000) {
-        document.getElementById("liveDot").className = "dot error";
-        wasError = true;
-        connectStream();
-      }
-    }, 4000);
   }
+  setTimeout(poll, POLL_MS);
 }
 
-function applyChanges(cells, updated, header) {
-  document.getElementById("hUpdated").textContent = updated;
-  if (header) {
-    document.getElementById("hV3").textContent = header.v3;
-    const alertEl = document.getElementById("hU3");
-    alertEl.textContent = header.u3;
-    alertEl.className = header.u3 === "Y" ? "delta-alert-y" : "delta-alert-n";
-  }
-
-  for (const { key, v, color, bg } of cells) {
-    const parts = key.split("_");
-    const sid  = parts[0];
-    const ri   = parts[1];
-    const cidx = Number(parts[2]);
-
-    // idx(raw) 섹션 셀 갱신 (ssf_mm2 로직 포팅)
-    if (sid.startsWith("idx")) {
-      const itd = document.getElementById(`c-${sid}-${ri}-${parts[2]}`);
-      if (!itd) continue;
-      itd.textContent = v;
-      if (Number(parts[2]) === 0) {
-        if (v === "Alert") { itd.style.background = "#ffff00"; itd.style.color = "#cc0000"; itd.style.fontWeight = "bold"; }
-        else { itd.style.background = itd.dataset.gray ? "#D9D9D9" : ""; itd.style.color = ""; itd.style.fontWeight = ""; }
-      } else {
-        itd.style.background = bg || (itd.dataset.gray ? "#D9D9D9" : "");
-      }
-      continue;
-    }
-
-    const td = document.getElementById(`c-${sid}-${ri}-${cidx}`);
-    if (!td) continue;
-
-    td.textContent = v;
-
-    // 합계 행: 값이 갱신돼도 회색 유지 ("합계" 셀은 녹색)
-    if (td.parentElement && td.parentElement.classList.contains("total-row")) {
-      td.style.background = String(v).trim() === "합계" ? "#e2efda" : "#fff";
-      continue;
-    }
-
-    // Change(%) 색상 실시간 적용 (양수 빨강, 음수 파랑)
-    if (cidx === 3) {
-      const n = parseFloat(String(v).replace("%", "")) || 0;
-      td.style.color = n > 0 ? "#ff0000" : (n < 0 ? "#0000ff" : "");
-    }
-
-    // △Shares 색상 실시간 적용 (음수 빨강, 양수 검정)
-    if (cidx === 12) {
-      const n = parseFloat(String(v).replace(/,/g, "")) || 0;
-      td.style.color = n < 0 ? "#ff0000" : "#000";
-    }
-
-    // Amount(Shares) 음수 빨강 실시간 (cidx 5, 6)
-    if (cidx === 5 || cidx === 6) {
-      const n = parseFloat(String(v).replace(/,/g, "")) || 0;
-      td.style.color = n < 0 ? "#ff0000" : "";
-    }
-
-    // ColorScale 배경 실시간 갱신
-    if (CS_CIDX.has(cidx)) {
-      td.style.background = bg || "";
-    }
-
-    // MM Spread Alert 실시간 적용/해제
-    if (cidx === 10) {
-      if (v === "Alert") {
-        td.style.background = "#ffff00";
-        td.style.color      = "#cc0000";
-        td.style.fontWeight = "bold";
-      } else {
-        td.style.background = "";
-        td.style.color      = "";
-        td.style.fontWeight = "";
-      }
-    }
-
-    // Spread Alert 실시간 적용/해제
-    if (SPREAD_CIDX.has(cidx)) {
-      const lpTd = document.getElementById(`c-${sid}-${ri}-2`);
-      const lastPrice = lpTd ? parseFloat(lpTd.textContent.replace(/,/g, "")) || 0 : 0;
-      applySpreadStyle(td, parseFloat(v.replace(/,/g, "")) || 0, lastPrice);
-    }
-
-  }
-
-  maybeRelockWidths();
-
-  const dot = document.getElementById("liveDot");
-  dot.classList.add("live");
-  setTimeout(() => dot.classList.remove("live"), 300);
-}
-
-loadFull();
+(async () => { if (await loadLayout()) poll(); })();
 </script>
 </body>
 </html>

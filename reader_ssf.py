@@ -683,7 +683,7 @@ class DashboardMonitor:
         # B2:AM44 단일 COM 호출 — 헤더·MM·IDX 전 영역 커버
         bulk = ws.Range("B2:AM44").Value
 
-        # 틀 기반 화면(ssf_mm_NEW)용 — 가공 전 원본 그리드를 그대로 보관한다.
+        # 틀 기반 화면(ssf_mm)용 — 가공 전 원본 그리드를 그대로 보관한다.
         # build_layout.py 가 뜬 틀과 같은 범위라 [행][열] 인덱스가 그대로 맞는다.
         with self._raw_lock:
             self._raw_grid = bulk
