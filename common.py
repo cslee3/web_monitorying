@@ -15,6 +15,37 @@ except NameError:
 
 BOOK_NAME = "GlobalMM_Realtime_Monitoring_V2.xlsb"
 
+# ══ 엑셀 범위 — 종목이 늘거나 줄어 행이 밀리면 **여기만** 고친다 ═══════════════
+#  숫자는 엑셀 화면에 보이는 **행 번호 그대로** 쓴다.
+#  고친 뒤 순서: 서버 재시작 → 콘솔 t(모니터 정지) → y(틀 다시 뜨기) → t(재개).
+#  종목을 표 중간에 끼워 넣으면 **그 행 아래는 오른쪽 지수 표까지** 같이 밀린다
+#  (엑셀 행 삽입이라). 넣은 위치보다 아래에 있는 값만 +1 하면 된다.
+#  2026-09-15 원익홀딩스(030530)를 28행에 넣어 28행 아래가 한 줄씩 밀렸다.
+
+# ── DashBoard (SSF MM) ──
+SSF_LAST_ROW     = 45        # 읽는 범위·틀의 끝 행 → B2:AM45, 틀 B5:AC45 | AG5:AM45
+SSF_MAIN_ROWS    = (5, 37)   # 개별종목 표 (머리행, '합계' 행)
+SSF_SUM1_ROWS    = (39, 41)  # SK하이닉스·삼성전자 + 합계
+                             #   → 첫 두 행이 대시보드 Basis 칸: AG39/AH39(하이닉스), AG40/AH40(삼성전자)
+SSF_SUM2_ROWS    = (43, 45)  # 맨 아래 표 + 합계
+                             #   → Spread 칸 AG43/AH43·AG44/AH44, Book Amount AM43, Mkt Amount AM44
+SSF_UDLY_ROWS    = (29, 39)  # 오른쪽 Udly 표 (머리행, 합산행) — 사이의 빈 행은 알아서 건너뛴다
+SSF_EXPECTED_ROW = 45        # 오른쪽 Expected PnL 행 (AL:AM)
+
+# ── Option_DashBoard (SSO MM) ──
+SSO_MASTER_LAST_ROW  = 10    # 마스터 표 끝 행 → 틀 B2:M10
+SSO_DETAIL_FIRST_ROW = 12    # 종목 덩어리 시작 행 → 틀 B12:X* (끝 행은 자동)
+SSO_LAST_ROW         = 350   # 읽는 범위 끝 행 → B2:X350 (종목 덩어리가 이보다 길어지면 늘릴 것)
+
+# 위 값에서 나오는 것 — 직접 고치지 않는다
+SSF_RANGE = f"B2:AM{SSF_LAST_ROW}"
+SSO_RANGE = f"B2:X{SSO_LAST_ROW}"
+
+
+def grid_row(excel_row):
+    """엑셀 행 번호 → B2 기준 그리드의 행 오프셋 (2행 = 0)."""
+    return excel_row - 2
+
 # ── Excel COM 직렬화 락 ──────────────────────────────────────────────────────
 # 같은 워크북을 reader_ssf(0.05초 주기 읽기)·reader_sso(읽기) 두 스레드가 함께 읽는다.
 # 각자 COM 호출 묶음 앞뒤로 이 락을 잡아 한 번에 하나씩만 들어가게 한다.

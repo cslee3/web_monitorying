@@ -96,8 +96,9 @@
   <div class="item">Delta Alert: <b id="hU3">-</b></div>
   <div class="item">Excel Updated: <b id="hV3">-</b></div>
   <div class="updated">Updated: <span id="hUpdated">-</span></div>
-  <button id="filterBtn"  onclick="toggleFilter(1)">DIM 필터</button>
+  <button id="filterBtn"  onclick="toggleFilter(1)">DIM 필터 1</button>
   <button id="filterBtn2" onclick="toggleFilter(2)">DIM 필터 2</button>
+  <button id="filterBtn3" onclick="toggleFilter(3)">DIM 필터 3</button>
   <button id="soundBtn"   onclick="toggleSound()" style="color:#e67e22">🔔 소리 ON</button>
   <div class="item frame-note">틀 <b id="hFrame">-</b> · <b id="hBuilt">-</b></div>
 </div>
@@ -534,39 +535,53 @@ function fillInfoBar(vals) {
   }
 }
 
-/* ── DIM 필터 1 대상 종목 **및 표시 순서** ────────────────────────────────
-   여기 적은 순서가 곧 화면 순서다(엑셀 행 순서와 무관).
-   종목을 바꾸거나 순서를 바꾸려면 **이 배열만** 고치면 된다.
-   필터를 끄면 원래 엑셀 순서로 되돌아간다.  (기존 SSF MM 과 같은 목록)  */
-const DIM1_ORDER = [
-  "326030", // 1  SK바이오팜
-  "010950", // 2  S-Oil
-  "011780", // 3  금호석유화학
-  "073240", // 4  금호타이어
-  "298020", // 5  효성티앤씨
-  "086280", // 6  현대글로비스
-  "010130", // 7  고려아연
-  "017800", // 8  현대엘리베이터
-  "222080", // 9  SFA넥셀 (구 씨아이에스)
-  "108490", // 10 로보티즈
-  "003230", // 11 삼양식품
-  "010060", // 12 OCI홀딩스
-  "001800", // 13 오리온홀딩스
-  "009970", // 14 영원무역홀딩스
-  "022100", // 15 포스코DX
-  "033780", // 16 KT&G
-  "011200", // 17 HMM
-  "000810", // 18 삼성화재
-];
-const DIM_STOCKS = new Set(DIM1_ORDER);                        // 소속 판정용
-const DIM1_RANK  = new Map(DIM1_ORDER.map((c, i) => [c, i]));  // 정렬 순위
+/* ── DIM 필터 그룹 **및 표시 순서** ──────────────────────────────────────
+   배열에 적은 순서가 곧 화면 순서다(엑셀 행 순서와 무관). 종목이나 순서를
+   바꾸려면 **이 배열만** 고치면 된다. 필터를 끄면 원래 엑셀 순서로 돌아간다.
+   3번은 목록이 없다 — **1·2 에 없는 종목이 자동으로 3번**이라, 엑셀에 종목이
+   늘어도 따로 손댈 게 없다.                                              */
+const DIM_GROUPS = {
+  1: [
+    "000150", // 두산
+    "084370", // 유진테크
+    "183300", // 코미코
+    "166090", // 하나머티리얼즈
+    "025900", // 동화기업
+    "111770", // 영원무역
+    "065350", // 신성델타테크
+    "002030", // 아세아
+    "298040", // 효성중공업
+    "396500", // TIGER반도체 (ETF선물)
+  ],
+  2: [
+    "326030", // SK바이오팜
+    "017800", // 현대엘리베이터
+    "003230", // 삼양식품
+    "011780", // 금호석유화학
+    "010060", // OCI홀딩스
+    "073240", // 금호타이어
+    "001800", // 오리온홀딩스
+    "298020", // 효성티앤씨
+    "222080", // SFA넥셀
+    "009970", // 영원무역홀딩스
+    "108490", // 로보티즈
+    "017670", // SK텔레콤
+    "022100", // 포스코DX
+    "000810", // 삼성화재
+  ],
+};
+const DIM_LISTED = new Set([...DIM_GROUPS[1], ...DIM_GROUPS[2]]);   // 1·2 에 적힌 종목
+const DIM_SET  = {1: new Set(DIM_GROUPS[1]), 2: new Set(DIM_GROUPS[2])};
+const DIM_RANK = {1: new Map(DIM_GROUPS[1].map((c, i) => [c, i])),
+                  2: new Map(DIM_GROUPS[2].map((c, i) => [c, i]))};
 
-let filterMode = 0;   // 0=전체, 1=DIM만, 2=비DIM만
+let filterMode = 0;   // 0=전체, 1·2=지정 그룹, 3=나머지
 
 function toggleFilter(mode) {
   filterMode = (filterMode === mode) ? 0 : mode;
   document.getElementById("filterBtn").classList.toggle("active", filterMode === 1);
   document.getElementById("filterBtn2").classList.toggle("active", filterMode === 2);
+  document.getElementById("filterBtn3").classList.toggle("active", filterMode === 3);
   applyFilter();
 }
 
@@ -586,7 +601,7 @@ function stockCodeOf(P, r) {
   return /^\d{6}$/.test(s) ? s : "";
 }
 
-/* DIM1 필터일 때만 DIM1_ORDER 순서로 행을 재배치한다(그 외에는 엑셀 순서).
+/* 1·2 필터일 때만 그 배열 순서로 행을 재배치한다(전체·3번은 엑셀 순서).
    행을 옮겨도 셀 참조(P.cellEl)는 인덱스로 잡아 두었으므로 실시간 반영과
    조건부 서식 좌표에 지장이 없다. */
 function reorderRows(P) {
@@ -595,10 +610,11 @@ function reorderRows(P) {
   const rank = tr => {
     const r = Number(tr.dataset.r);
     if (r === 0) return -1;                         // 헤더행은 늘 맨 위
-    if (filterMode !== 1) return r;                 // 원래 엑셀 순서
-    const k = DIM1_RANK.get(stockCodeOf(P, r));
-    // DIM1 밖(구분행·합계행 포함)은 뒤로 — 어차피 필터 중엔 숨겨진다
-    return k === undefined ? DIM1_ORDER.length + r : k;
+    const order = DIM_RANK[filterMode];
+    if (!order) return r;                           // 전체·3번(나머지)은 엑셀 순서
+    const k = order.get(stockCodeOf(P, r));
+    // 그룹 밖(구분행·합계행 포함)은 뒤로 — 어차피 필터 중엔 숨겨진다
+    return k === undefined ? order.size + r : k;
   };
   const rows   = Array.from(tbody.children);
   const sorted = rows.slice().sort((a, b) => rank(a) - rank(b));
@@ -624,14 +640,16 @@ function applyFilter() {
     if (filterMode === 0 || r === 0) { tr.style.display = ""; continue; }
 
     const code = stockCodeOf(P, r);
-    if (!code) { tr.style.display = "none"; continue;   // 구분행·소계·합계
-    }
     const name = String(P.curVal[r][1] ?? "").trim();
-    // DIM 필터 2: SK하이닉스·삼성전자 주식선물(각 2종) 제외
-    const dim2Exclude = filterMode === 2 &&
+    // 코드만 있고 종목명이 빈 칸은 아래쪽 표의 잔재다(엑셀 B43 의 '298040').
+    // 코드가 DIM 목록과 겹쳐 필터에 빈 줄로 딸려 나오던 것 — 여기서 뺀다.
+    if (!code || !name) { tr.style.display = "none"; continue; }   // 구분행·소계·합계 포함
+    // 3번(나머지)에서는 아래쪽 별도 표인 SK하이닉스·삼성전자를 뺀다
+    const restExclude = filterMode === 3 &&
                         (name.includes("하이닉스") || name.includes("삼성전자"));
-    const show = !dim2Exclude &&
-                 (filterMode === 1 ? DIM_STOCKS.has(code) : !DIM_STOCKS.has(code));
+    const show = !restExclude &&
+                 (DIM_SET[filterMode] ? DIM_SET[filterMode].has(code)   // 1·2
+                                      : !DIM_LISTED.has(code));         // 3 = 나머지
     tr.style.display = show ? "" : "none";
   }
 }

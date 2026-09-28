@@ -17,6 +17,7 @@ _COM_BUSY = {-2147418111, -2147417846}
 
 from common import BASE_DIR, BOOK_NAME, _num, _colorscale_bg, _is_xl_error
 from common import EXCEL_LOCK
+from common import SSO_RANGE
 from logger import get_logger
 log = get_logger(__name__)
 
@@ -91,13 +92,24 @@ ALL_DETAIL_FMTS = {
 #  그 월물의 순포지션(옵션 + 헷지)이 보인다.
 POS_SHEET  = "Position"
 DASH_SHEET = "DashBoard"
-POS_RANGE  = "B3:AC3000"
+POS_FIRST_ROW  = 3
+POS_LAST_ROW   = 3000          # 행 위치를 찾을 때 훑는 끝 행
+
+#  월물 표는 Position 을 **통째로(B3:AC3000, 84,000칸) 읽지 않는다.**
+#  집계에 쓰이는 행은 해당 펀드·근월/차월 만기·마스터 종목뿐이라
+#  (09-04 기준 779행 중 249행, 연속 구간 3개 → 틈을 묶어 COM 2번) 처음에 그 행
+#  위치를 찾아 두고 그 구간만 읽는다. 행 위치는 PosCnt(행 수)·만기·마스터 종목이 바뀌면 다시 찾고,
+#  행 수는 같은데 순서만 바뀌는 경우를 대비해 POS_RESCAN_SEC 마다 한 번 더 찾는다.
+POS_CNT_NAME   = "PosCnt"      # 이름정의 → Position!$AI$1 (copy_position 과 같은 기준)
+POS_BLOCK_GAP  = 30            # 구간 사이 빈 행이 이 이하면 한 번에 읽는다(COM 왕복 감소)
+POS_RESCAN_SEC = 300
+MONTH_READ_SEC = 3.0           # 화면 폴링(sso_mm.html MONTH_MS)과 같게
 
 # ── 틀 기반 화면(SSO MM NEW)용 원본 그리드 ─────────────────────────────
 #  가공하지 않은 값을 통째로 한 번 읽어 둔다. 화면은 틀(layout_sso.json)의
 #  구역별 (row_off, col_off) 로 여기서 잘라 쓰므로 구역이 늘어도 COM 읽기는
 #  그대로 1회다. 좌상단은 build_layout PRESETS['sso']['origin'] 과 같아야 한다.
-RAW_RANGE  = "B2:X350"      # B2 기준 — 마스터 헤더(B2)+본문(B3:M9) + 종목 덩어리(B11:X…)
+RAW_RANGE  = SSO_RANGE      # B2:X{SSO_LAST_ROW} — 끝 행은 common.py 에서 고친다
 
 # Position 열 오프셋 (B=0 기준)
 P_FUND, P_CODE, P_UNDER = 0, 1, 2
@@ -136,6 +148,27 @@ def _as_date(v):
         except Exception:                      # noqa: BLE001
             return None
     return None
+
+
+def _pos_used(r, expiries, codes):
+    """이 Position 행이 월물 표 집계에 들어가는가 — _agg_by_expiry 와 같은 조건.
+    r 은 B열부터의 행 값(B:P 이상이면 된다)."""
+    if not r[P_CODE] or _as_date(r[P_EXP]) not in expiries:
+        return False
+    code = str(r[P_UNDER] or "").strip()
+    return (code in codes
+            and str(r[P_FUND] or "").strip() in FUNDS_BY_CODE.get(code, FUNDS_DEFAULT))
+
+
+def _to_blocks(rows, gap=POS_BLOCK_GAP):
+    """행 번호 목록 → 연속 구간 [(시작, 끝)]. 사이가 gap 행 이하로 비면 한 구간으로 묶는다."""
+    blocks = []
+    for r in rows:
+        if blocks and r - blocks[-1][1] - 1 <= gap:
+            blocks[-1][1] = r
+        else:
+            blocks.append([r, r])
+    return [tuple(b) for b in blocks]
 
 
 def _agg_by_expiry(pos_vals, expiry):
@@ -203,6 +236,7 @@ class SsoMonitor:
         self._full_data     = None
         self._raw_lock      = threading.Lock()
         self._raw_grid      = None   # B2:X350 원본 값 (틀 기반 화면용)
+        self._pos_map       = None   # 월물 표에 쓰이는 Position 행 구간 (_read_used_positions)
         self._running        = False  # 기본값: 중지 (터미널에서 r 입력으로 시작)
         self._read_ok        = False  # 마지막 Excel 읽기 성공 여부
         self._last_status_ts = 0
@@ -334,14 +368,19 @@ class SsoMonitor:
 
     def _read_month_tables(self, ws, all_vals):
         """근월물/차월물 표 2벌. 엑셀 수식은 건드리지 않고 Position 을 직접 집계한다.
-        all_vals = B3:M9 (종목코드·종목명 순서를 요약표와 맞추기 위해 사용)."""
-        wb  = ws.Parent
-        pos = [r for r in wb.Sheets(POS_SHEET).Range(POS_RANGE).Value if r[P_CODE]]
-        db  = wb.Sheets(DASH_SHEET)
+        all_vals = B3:M9 (종목코드·종목명 순서를 요약표와 맞추기 위해 사용).
+        Position 은 쓰이는 행 구간만 읽는다(POS_FIRST_ROW 주석 참고)."""
+        wb = ws.Parent
 
-        # 주식과 지수는 만기 체계가 다르다 (I2/I3 = 주식, AG2/AG3 = 지수)
-        exp = {"near": (_as_date(db.Range("I2").Value),  _as_date(db.Range("AG2").Value)),
-               "far":  (_as_date(db.Range("I3").Value),  _as_date(db.Range("AG3").Value))}
+        # 주식과 지수는 만기 체계가 다르다 (I2/I3 = 주식, AH2/AH3 = 지수)
+        # ⚠ AG2/AG3 는 'Expiry1'/'Expiry2' 라벨이고 날짜는 오른쪽 AH 에 있다.
+        #   예전엔 AG 를 읽어 지수 월물(KSQ150·KP200)이 늘 '-' 로 나왔다.
+        # 네 칸을 호출 1번으로 읽는다 — I 에서 AH 는 +25 열.
+        e   = wb.Sheets(DASH_SHEET).Range("I2:AH3").Value
+        exp = {"near": (_as_date(e[0][0]), _as_date(e[0][25])),
+               "far":  (_as_date(e[1][0]), _as_date(e[1][25]))}
+
+        pos = self._read_used_positions(wb.Sheets(POS_SHEET), exp, all_vals)
 
         out = {}
         for key in ("near", "far"):
@@ -368,7 +407,39 @@ class SsoMonitor:
             }
         return out
 
-    def _read_full(self, ws, with_detail=True):
+    def _read_used_positions(self, pos_ws, exp, all_vals):
+        """월물 표에 쓰이는 Position 행만 읽어 돌려준다.
+
+        행 위치는 가끔만 찾는다(_pos_map). 찾아 둔 구간을 읽을 때는 B:AC 를
+        가져와 **매번 같은 조건으로 다시 거른다** — 그 자리에 다른 행이 들어와
+        있어도 잘못 더하지 않는다. 구간 밖에 새로 생긴 행은 PosCnt 가 바뀌면서
+        다시 찾게 되고, 그래도 놓치면 POS_RESCAN_SEC 안에 잡힌다."""
+        try:
+            cnt = int(pos_ws.Range(POS_CNT_NAME).Value)
+        except pywintypes.com_error as e:
+            if e.args and e.args[0] in _COM_BUSY:
+                raise                           # 바쁨은 루프가 쉬었다 재시도한다
+            cnt = None                          # 이름정의가 없어도 표는 계속 돈다(주기 재확인만)
+        except (TypeError, ValueError):
+            cnt = None
+        exps  = frozenset(d for pair in exp.values() for d in pair if d)
+        codes = frozenset(str(r[0] or "").strip() for r in all_vals if r[0])
+        key   = (cnt, exps, codes)
+
+        m = self._pos_map
+        if m is None or m["key"] != key or time.time() - m["ts"] >= POS_RESCAN_SEC:
+            vals = pos_ws.Range(f"B{POS_FIRST_ROW}:P{POS_LAST_ROW}").Value
+            used = [POS_FIRST_ROW + i for i, r in enumerate(vals) if _pos_used(r, exps, codes)]
+            m = self._pos_map = {"key": key, "ts": time.time(), "blocks": _to_blocks(used)}
+            log.info(f"월물 표 행 위치 {len(used)}행 · 구간 {m['blocks']} (PosCnt={cnt})")
+
+        pos = []
+        for r0, r1 in m["blocks"]:
+            pos.extend(r for r in pos_ws.Range(f"B{r0}:AC{r1}").Value
+                       if _pos_used(r, exps, codes))
+        return pos
+
+    def _read_full(self, ws, with_detail=True, with_months=True):
         # 원본 그리드를 한 번 읽어 두고 마스터 표는 여기서 잘라 쓴다.
         # (B3:M9 를 따로 읽던 것을 합쳤다 — COM 왕복이 하나 준다)
         #  ※ 이름을 raw 로 두면 아래 셀 루프의 raw 에 덮여 사라진다. grid 로 쓴다.
@@ -408,7 +479,7 @@ class SsoMonitor:
             "rows":     rows,
             "updated":  datetime.datetime.now().strftime("%H:%M:%S"),
             "detail":   self._parse_detail(grid[det_start:]) if with_detail else None,
-            "months":   self._read_month_tables(ws, all_vals) if with_detail else None,
+            "months":   self._read_month_tables(ws, all_vals) if with_months else None,
         }
         return result
 
@@ -419,6 +490,7 @@ class SsoMonitor:
         prev_data = None
         ws        = None
         _last_detail_ts = 0.0   # 상세범위(무거움)는 ~1초마다만 읽음
+        _last_month_ts  = 0.0   # 월물 표는 MONTH_READ_SEC 마다만
         _cached_detail  = {}
 
         while True:
@@ -434,10 +506,15 @@ class SsoMonitor:
             try:
                 _now = time.time()
                 _read_detail = (_now - _last_detail_ts) >= 1.0
+                _read_month  = prev_data is None or (_now - _last_month_ts) >= MONTH_READ_SEC
                 with EXCEL_LOCK:            # 다른 리더의 COM 호출과 겹치지 않게
                     if ws is None:
                         ws = self._get_ws()
-                    data = self._read_full(ws, with_detail=_read_detail)
+                        self._pos_map = None    # 다시 붙으면 행 위치도 다시 찾는다
+                    data = self._read_full(ws, with_detail=_read_detail,
+                                           with_months=_read_month)
+                if _read_month:
+                    _last_month_ts = _now
                 if _read_detail:
                     _last_detail_ts = _now
                     _cached_detail  = data["detail"]

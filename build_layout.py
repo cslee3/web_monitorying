@@ -15,20 +15,26 @@ build_layout.py — 엑셀에서 화면 '틀'을 떠서 JSON 으로 저장한다
 구역이 늘어도 COM 읽기는 그대로 1회다.
 
 화면마다 프리셋이 있다(PRESETS). 첫 인자로 고른다.
-    ssf = DashBoard        B5:AC44 | AG5:AM44        (나란히)
+    ssf = DashBoard        B5:AC45 | AG5:AM45        (나란히)
     sso = Option_DashBoard B2:M10  / B12:X*          (위아래, 행 자동)
+  행 번호는 common.py 의 범위 변수(SSF_* / SSO_*)에서 온다 — 종목이 늘면 거기만 고친다.
 
 실행:
     python build_layout.py                                 # ssf (기본)
     python build_layout.py sso
     python build_layout.py sso --show
-    python build_layout.py --panes "main=B5:AC44,idx=AG5:AM44"
-    python build_layout.py --panes "B5:AC44,AG5:AM44"      # 이름 생략 → p1,p2
+    python build_layout.py --help                          # 옵션 설명
+
+범위를 바꾸려면 아래 **'뜰 범위' 변수**만 고친다 (PRESETS 바로 위).
+  화면은 구역 2개로 이뤄지고, 구역마다 **첫 칸 / 끝 칸** 두 개를 적는다.
+    ssf : main(개별종목 표) | idx(지수 표)
+    sso : master(마스터 표) / detail(종목 덩어리)
 
 엑셀 서식을 바꿨을 때만 다시 돌리면 된다.
 """
 
 import os
+import re
 import sys
 import json
 import time
@@ -39,8 +45,23 @@ import pywintypes
 import win32com.client
 
 from common import BASE_DIR, BOOK_NAME, EXCEL_LOCK, _is_xl_error
+from common import SSF_MAIN_ROWS, SSF_LAST_ROW, SSO_MASTER_LAST_ROW, SSO_DETAIL_FIRST_ROW
 
 _COM_BUSY = {-2147418111, -2147417846}
+
+# ══ 뜰 범위 — 구역마다 **첫 칸 / 끝 칸** 두 개만 적는다 ════════════════════
+#  화면은 구역 2개로 이뤄진다:
+#     ssf → main(개별종목 표) | idx(오른쪽 지수 표)
+#     sso → master(마스터 표) / detail(종목 덩어리)
+#  기본값은 common.py 의 범위 변수에서 온다(리더가 읽는 범위와 어긋나지 않게).
+#  다르게 뜨려면 칸 주소를 직접 적으면 된다.  예) SSF_MAIN_END = "AC46"
+#  **끝 칸의 행을 '*' 로 두면 값이 있는 행까지 자동**으로 잡는다. 예) "X*"
+#  고친 뒤: 콘솔에서 t(모니터 정지) → y(틀 다시 뜨기) → t(재개).
+SSF_MAIN_START,   SSF_MAIN_END   = f"B{SSF_MAIN_ROWS[0]}",  f"AC{SSF_LAST_ROW}"
+SSF_IDX_START,    SSF_IDX_END    = f"AG{SSF_MAIN_ROWS[0]}", f"AM{SSF_LAST_ROW}"
+SSO_MASTER_START, SSO_MASTER_END = "B2",                    f"M{SSO_MASTER_LAST_ROW}"
+SSO_DETAIL_START, SSO_DETAIL_END = f"B{SSO_DETAIL_FIRST_ROW}", "X*"
+
 
 # ── 화면 프리셋 ─────────────────────────────────────────────────────────
 #  origin = 리더가 통째로 읽는 그리드의 좌상단. 각 구역은 이 안의 부분집합이라
@@ -52,8 +73,8 @@ PRESETS = {
         "origin": "B2",
         "out":    "layout_ssf.json",
         "dir":    "row",                    # 개별종목 표 | 지수 표 나란히
-        "panes":  [("main", "B5:AC44"),     # MM 개별종목 + 소계/합계
-                   ("idx",  "AG5:AM44")],   # 지수 정보
+        "panes":  [("main", f"{SSF_MAIN_START}:{SSF_MAIN_END}"),   # MM 개별종목 + 소계/합계
+                   ("idx",  f"{SSF_IDX_START}:{SSF_IDX_END}")],    # 지수 정보
     },
     "sso": {
         "sheet":  "Option_DashBoard",
@@ -64,8 +85,8 @@ PRESETS = {
         # 마스터 행 수는 **의무 종목 수**라 늘 수 있다. 늘면 이 두 줄을 같이
         # 밀어야 한다 (2026-09-01 효성중공업 추가로 M9→M10, B11→B12 이 됐다).
         # 리더(reader_sso._split_grid)는 값을 보고 찾으므로 안 고쳐도 된다.
-        "panes":  [("master", "B2:M10"),    # 상단 마스터 도표 (2행이 헤더)
-                   ("detail", "B12:X*")],   # 종목별(소계/선물/옵션) 덩어리
+        "panes":  [("master", f"{SSO_MASTER_START}:{SSO_MASTER_END}"),    # 상단 마스터 도표 (2행이 헤더)
+                   ("detail", f"{SSO_DETAIL_START}:{SSO_DETAIL_END}")],   # 종목별(소계/선물/옵션) 덩어리
     },
 }
 DEFAULT_PRESET = "ssf"
@@ -832,6 +853,10 @@ def build(sheet=DEFAULT_SHEET, panes=None, out=DEFAULT_OUT,
     if verbose and moved:
         print(f"[layout] 숨긴 열 테두리 {moved}개를 이웃 열로 옮김")
 
+    merged = _dedupe_hidden_run_borders(data)
+    if verbose and merged:
+        print(f"[layout] 숨긴 열을 사이에 둔 겹선 {merged}개를 한 줄로 합침")
+
     path = out if os.path.isabs(out) else os.path.join(BASE_DIR, out)
     with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
@@ -912,6 +937,72 @@ def _transfer_hidden_borders(data):
     return moved
 
 
+def _dedupe_hidden_run_borders(data):
+    """숨긴 열 구간을 사이에 둔 두 칸의 세로선을 **한 줄로** 합친다.
+
+    맞닿은 칸끼리는 border-collapse 가 알아서 한 줄로 합치지만, 사이에 폭 0인
+    숨긴 칸이 끼면 경계가 둘로 늘어 1px 이 2px 로 보인다(Sprd Score|MM Spread).
+    앞 칸의 오른쪽 선을 남기고 뒤 칸의 왼쪽 선을 지운다 — 굵기가 다르면 굵은 쪽을 남긴다."""
+    palette = data["palette"]
+    pidx = {css: i for i, css in enumerate(palette)}
+
+    def sid(css):
+        if not css:
+            return -1
+        if css not in pidx:
+            pidx[css] = len(palette)
+            palette.append(css)
+        return pidx[css]
+
+    def parts(cell):
+        css = palette[cell["s"]] if cell["s"] >= 0 else ""
+        return [p for p in css.split("; ") if p]
+
+    def get(ps, side):
+        for p in ps:
+            if p.startswith(f"border-{side}:"):
+                return p
+        return None
+
+    def width(decl):
+        try:
+            return float(decl.split(":", 1)[1].strip().split("px")[0])
+        except (IndexError, ValueError):
+            return 1.0
+
+    merged = 0
+    for pn in data["panes"]:
+        hide = pn.get("colhide") or []
+        if not any(hide):
+            continue
+        hidden = lambda c: c < len(hide) and hide[c]
+        # 숨긴 열 구간의 (앞 보이는 열, 뒤 보이는 열) 쌍
+        pairs = []
+        c = 0
+        while c < pn["cols"]:
+            if hidden(c):
+                s = c
+                while c < pn["cols"] and hidden(c):
+                    c += 1
+                if s - 1 >= 0 and c < pn["cols"]:
+                    pairs.append((s - 1, c))
+            else:
+                c += 1
+        for r in range(pn["rows"]):
+            row = pn["cells"][r]
+            for left, right in pairs:
+                lp, rp = parts(row[left]), parts(row[right])
+                lb, rb = get(lp, "right"), get(rp, "left")
+                if not (lb and rb):
+                    continue
+                if width(rb) > width(lb):          # 뒤 칸 선이 더 굵으면 그쪽을 남긴다
+                    row[left]["s"] = sid("; ".join(p for p in lp if p is not lb))
+                else:
+                    row[right]["s"] = sid("; ".join(p for p in rp if p is not rb))
+                merged += 1
+    return merged
+
+
 def load(out=DEFAULT_OUT):
     """저장된 틀을 읽어 dict 반환. 없으면 None."""
     path = out if os.path.isabs(out) else os.path.join(BASE_DIR, out)
@@ -988,6 +1079,9 @@ def main(argv):
 
     if "--show" in argv:
         return show(out)
+
+    print(f"[layout] 프리셋 {preset} · 시트 {sheet} · 구역 " +
+          ", ".join(f"{nm}={rg}" for nm, rg in panes))
 
 
     pythoncom.CoInitialize()

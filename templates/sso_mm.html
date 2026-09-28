@@ -702,7 +702,7 @@ function renderMonth() {
   }
 
   // 만기일 표기 — 엑셀 이름 정의와 같은 명칭(DashBoard!I2/I3 = Expiry1/Expiry2,
-  // AG2/AG3 = IndexExpiry1/IndexExpiry2). 주식과 지수 만기가 다르면 둘 다 표기.
+  // AH2/AH3 = IndexExpiry1/IndexExpiry2). 주식과 지수 만기가 다르면 둘 다 표기.
   const nm = monthKey === "near" ? "Expiry1" : "Expiry2";
   document.getElementById("monthExp").textContent =
     d.label === d.label_index ? `${nm} ${d.label}`
