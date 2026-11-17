@@ -24,8 +24,7 @@ python reader_sso.py     # → sso_snapshot.html
 python database_setting.py
 
 # MySQL 수동 시작 (서비스 등록 불가) — 프로젝트와 동등한 위치
-# 경로는 db_manager.MYSQL_CANDIDATES 참고. 다른 데면 WEBMON_MYSQL_BIN 로 지정
-cd C:/server/mysql/bin && ./mysqld --console   # 개발 PC 는 D:/OneDrive/mysql/bin
+cd D:/OneDrive/mysql/bin && ./mysqld --console
 ```
 
 ## 아키텍처
