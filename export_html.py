@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-export_html.py — MM파트_재무손익.xlsb → 웹용 PnL 리포트 2종 생성 (일회성)
+export_html.py — MM파트_일별손익.xlsb → 웹용 PnL 리포트 2종 생성 (일회성)
 
 매일 아침 한 번 실행하면 같은 워크북에서 둘 다 생성:
   1) PnL Trend    : 'Report' 탭 월별 손익/장부금액 → templates/pnl_trend.html (날짜 없음)
@@ -18,7 +18,7 @@ import pythoncom
 import win32com.client
 
 # ── 설정 ─────────────────────────────────────────────────────────────────────
-BOOK_NAME   = "0. MM파트_재무손익.xlsb"   # 열려있는 Excel 파일명 (부분일치, '0. ' 접두어 등 무관)
+BOOK_NAME   = "0. MM파트_일별손익.xlsb"   # 열려있는 Excel 파일명 (부분일치, '0. ' 접두어 등 무관)
 SHEET_NAME  = "Report"                  # 월별 트렌드 표(주식/지수/차익/합계/장부금액 × 1~12월)가 있는 탭
 DATE_SHEET  = "PnL"                     # 기준일이 있는 탭
 DATE_CELL   = "C2"                      # 기준일 셀

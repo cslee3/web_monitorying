@@ -137,14 +137,16 @@ def _parse_list_page(html):
 _STOCK_CACHE = {}
 
 def to_ticker(short_code) -> str:
-    """단축코드 → 'A' + 6자리 (앞 0 유지). 예: '2230'→'A002230', '002230'→'A002230'.
-    이미 'A…' 형태면 그대로. 빈값은 ''."""
-    s = str(short_code or "").strip().upper()
+    """단축코드 → **숫자로만 된 코드일 때만** 'A' + 6자리 (앞 0 유지).
+    예: '2230'→'A002230', '002230'·'A002230'→'A002230'.
+    숫자가 아닌 값은 그대로(dividend_record.to_ticker 와 같은 규칙). 빈값은 ''."""
+    s = str(short_code or "").strip()
     if not s:
         return ""
-    if s.startswith("A"):
-        s = s[1:]
-    return "A" + s.zfill(6)[:6]
+    digits = s[1:] if s[:1] in ("A", "a") else s
+    if digits.isdigit():
+        return "A" + digits.zfill(6)
+    return s
 
 
 def resolve_stock_code(session, corp_code):

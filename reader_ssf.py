@@ -23,7 +23,7 @@ import pywintypes
 _COM_BUSY = {-2147418111, -2147417846}   # RPC_E_CALL_REJECTED, RPC_E_SERVERCALL_RETRYLATER
 
 from common import BASE_DIR, BOOK_NAME, _pct, _num, _date, _colorscale_rank, _is_xl_error
-from common import EXCEL_LOCK
+from common import EXCEL_LOCK, FailBackoff
 from common import (SSF_RANGE, SSF_MAIN_ROWS, SSF_SUM1_ROWS, SSF_SUM2_ROWS,
                     SSF_UDLY_ROWS, SSF_EXPECTED_ROW, grid_row)
 from logger import get_logger
@@ -105,7 +105,8 @@ IDX2_SECTIONS = [
     {"id": "idx4", "row_s": grid_row(16), "row_e": grid_row(17), "col_s": 31, "col_e": 37, "has_header": False, "text_ci": {0, 1, 2},
      "header": ["IdxCode", "IndexName", "Fund", "Delta", "Volume", "MTM PnL", "Theo PnL"]},                                             # AG16:AM17 (KODEX)
     {"id": "idxS", "row_s": grid_row(18), "row_e": grid_row(18), "col_s": 36, "col_e": 37, "has_header": False, "text_ci": {0}},          # AL18:AM18 (Sector PnL)
-    {"id": "idx5", "row_s": grid_row(19), "row_e": grid_row(27), "col_s": 31, "col_e": 37, "has_header": True,  "text_ci": {0, 1, 2}, "colorscale": False},  # AG19:AM27 (IndexCode 머리 ~ Basket PnL)
+    # 2026-11 엑셀에 27행 'K200 Basket(51105)' 이 생겨 Basket PnL 이 27→28행 (빈 28행이 없어져 Udly 29행은 그대로)
+    {"id": "idx5", "row_s": grid_row(19), "row_e": grid_row(28), "col_s": 31, "col_e": 37, "has_header": True,  "text_ci": {0, 1, 2}, "colorscale": False},  # AG19:AM28 (IndexCode 머리 ~ Basket PnL)
     # 아래 둘은 종목 표 행 삽입에 따라 밀린다 → common.py 변수
     {"id": "idx6", "row_s": grid_row(SSF_UDLY_ROWS[0]), "row_e": grid_row(SSF_UDLY_ROWS[1]), "col_s": 31, "col_e": 37, "has_header": True,
      "text_ci": {0, 1, 2}, "theo_pnl_rci": 5, "skip_blank": True, "dec4_rci": {3, 4}},   # Udly 머리 ~ 합산행. rci3=Vol Score,4=Sprd Score 소수4자리
@@ -114,7 +115,29 @@ IDX2_SECTIONS = [
 
 TOTAL_VALS = {"합계", "합 계", "Total", "소계"}
 
-# DB 저장 허용 시간대 (HH, MM)
+# ssf_history 컬럼 ← MM_COLS 헤더 이름 (순서 = INSERT 순서)
+#   cidx 를 숫자로 박아 두면 엑셀 열이 늘 때 조용히 밀린다(2026-09-01 N열 신설 때
+#   9/2~ 이력이 한 칸씩 밀려 저장됨). 이름으로 찾고, 이름이 없으면 import 시점에 죽는다.
+#   theo_price 컬럼에는 예전부터 Basis Ratio 를 넣어 왔다 — 이력 호환 위해 유지.
+HIST_COLS = [
+    ("stock_name", "StockName"),  ("last_price", "LastPrice"),  ("change_pct", "Change(%)"),
+    ("amt_mil",    "Amt(Mil)"),   ("amt_shr1",   "Amt Shr1"),   ("amt_shr2",   "Amt Shr2"),
+    ("sprd_score", "Sprd Score"), ("mm_spread",  "MM Spread"),  ("vol_score",  "Vol Score"),
+    ("shares",     "△Shares"),    ("diff",       "Diff"),       ("vol_mil",    "Vol(Mil)"),
+    ("delta_shr",  "Delta(Shr)"), ("delta_mil",  "Delta(Mil)"), ("theo_price", "Basis Ratio"),
+    ("theo_basis", "Theo Basis"), ("ex1_bsp",    "Ex1 B-Sp"),   ("ex1_ssp",    "Ex1 S-Sp"),
+    ("ex2_basis",  "Ex2 Basis"),  ("ex2_bsp",    "Ex2 B-Sp"),   ("ex2_ssp",    "Ex2 S-Sp"),
+    ("mtm_pnl",    "MTM PnL"),    ("theo_pnl",   "Theo PnL"),
+]
+HIST_TEXT_COLS = {"stock_name", "mm_spread"}
+_MM_CIDX_BY_NAME = {name: cidx for cidx, name, _ in MM_COLS}
+HIST_CIDX = [(col, _MM_CIDX_BY_NAME[name]) for col, name in HIST_COLS]
+# INSERT·덤프가 같은 목록을 쓴다 — 덤프 파일 컬럼 순서 = 저장 순서
+HIST_DB_COLS = ["ts", "stock"] + [c for c, _ in HIST_COLS]
+
+# DB 저장 허용 시간대 (HH, MM) — END 는 **미포함**(15:34:59 까지 저장)
+#   덤프가 END 와 같은 시각에 돌므로, 포함이면 덤프 SELECT~DELETE 사이에 들어온 행은
+#   덤프 없이 지워지고 DELETE 뒤에 들어온 행은 DB 에 영영 남았다.
 DB_SAVE_START = (9, 5)
 DB_SAVE_END   = (15, 35)
 # 일별 SQL 덤프 시각 (장 마감 후)
@@ -432,47 +455,22 @@ class DashboardMonitor:
             stock = row.get("0", {}).get("v", "")
             if not stock or stock in TOTAL_VALS:
                 continue
-            rows_to_insert.append((
-                ts,
-                stock,
-                row.get("1",  {}).get("v") or None,
-                _r(row, 2),
-                _r(row, 3),
-                _r(row, 4),
-                _r(row, 5),
-                _r(row, 6),
-                _r(row, 7),   # sprd_score (I열)
-                row.get("10", {}).get("v") or None,
-                _r(row, 11),  # vol_score
-                _r(row, 12),
-                _r(row, 13),
-                _r(row, 15),
-                _r(row, 16),
-                _r(row, 17),
-                _r(row, 18),
-                _r(row, 19),
-                _r(row, 20),
-                _r(row, 21),
-                _r(row, 22),
-                _r(row, 23),
-                _r(row, 24),
-                _r(row, 25),
-                _r(row, 26),
-            ))
+            vals = [ts, stock]
+            for col, cidx in HIST_CIDX:
+                if col in HIST_TEXT_COLS:
+                    vals.append(row.get(str(cidx), {}).get("v") or None)
+                else:
+                    vals.append(_r(row, cidx))
+            rows_to_insert.append(tuple(vals))
 
         if not rows_to_insert:
             return
         try:
             conn = self._get_db_conn()
             cur  = conn.cursor()
-            cur.executemany("""
-                INSERT IGNORE INTO ssf_history
-                (ts, stock, stock_name, last_price, change_pct, amt_mil, amt_shr1, amt_shr2,
-                 sprd_score, mm_spread, vol_score, shares, diff, vol_mil,
-                 delta_shr, delta_mil, theo_price, theo_basis,
-                 ex1_bsp, ex1_ssp, ex2_basis, ex2_bsp, ex2_ssp, mtm_pnl, theo_pnl)
-                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
-            """, rows_to_insert)
+            cur.executemany(
+                f"INSERT IGNORE INTO ssf_history ({', '.join(HIST_DB_COLS)}) "
+                f"VALUES ({','.join(['%s'] * len(HIST_DB_COLS))})", rows_to_insert)
             conn.commit()
             cur.close()
             self._db_ok = True
@@ -543,12 +541,14 @@ class DashboardMonitor:
             conn = self._new_db_conn()
             cur  = conn.cursor()
             log.warning("dump: SELECT 실행 중...")
+            # SELECT * 가 아니라 저장과 같은 컬럼 목록으로 — 파일 컬럼 순서를 고정
             cur.execute(
-                "SELECT * FROM ssf_history WHERE ts >= %s AND ts < %s ORDER BY ts",
+                f"SELECT {', '.join(HIST_DB_COLS)} FROM ssf_history "
+                "WHERE ts >= %s AND ts < %s ORDER BY ts",
                 (day_start, day_end),
             )
             rows = cur.fetchall()
-            cols = [d[0] for d in cur.description]
+            cols = list(HIST_DB_COLS)
             log.warning(f"dump: {len(rows)} rows 조회 완료")
 
             if rows:
@@ -569,9 +569,10 @@ class DashboardMonitor:
                     f.write(",\n".join(lines) + ";\n")
 
                 log.warning("dump: DB DELETE 중...")
+                # 파일에 쓴 마지막 ts 까지만 지운다 — SELECT 뒤에 들어온 행이 덤프 없이 지워지지 않게
                 cur.execute(
-                    "DELETE FROM ssf_history WHERE ts >= %s AND ts < %s",
-                    (day_start, day_end),
+                    "DELETE FROM ssf_history WHERE ts >= %s AND ts <= %s",
+                    (day_start, rows[-1][0]),
                 )
                 conn.commit()
                 log.warning(f"dumped {len(rows)} rows → {fname}, DB 정리 완료")
@@ -782,6 +783,8 @@ class DashboardMonitor:
         _lp_n = _lp_sum = _lp_max = 0.0     # 루프 전체 소요
         _com_n = _com_sum = _com_max = 0.0  # COM read 소요
         _push_max = 0.0                     # SSE push 소요
+        _fb   = FailBackoff(log, "SSF")     # Excel 실패 시 대기 늘림 + 같은 오류 로그 억제
+        _wait = 0.05
 
         while True:
             if not self._running:
@@ -807,6 +810,7 @@ class DashboardMonitor:
                 if _dt > 0.5:
                     log.warning(f"COM read slow: {_dt:.2f}s")
                 self._read_ok = True
+                _fb.ok()
                 now_str = datetime.datetime.now().strftime("%H:%M:%S")
 
                 if prev_data is None:
@@ -866,7 +870,7 @@ class DashboardMonitor:
 
                 if self.db_save_enabled and (time.time() - _last_db_save) >= 1.0:
                     hhmm = (datetime.datetime.now().hour, datetime.datetime.now().minute)
-                    if DB_SAVE_START <= hhmm <= DB_SAVE_END:
+                    if DB_SAVE_START <= hhmm < DB_SAVE_END:
                         # 이전 저장 스레드가 끝났을 때만 새로 시작 — 겹침 금지
                         # (공유 연결 동시사용 손상 + 에러시 _db_conn=None 재연결 churn 방지)
                         if _save_thread is None or not _save_thread.is_alive():
@@ -886,13 +890,13 @@ class DashboardMonitor:
                     self._wake.wait(timeout=0.5)
                     self._wake.clear()
                     continue
-                log.error(f"com_error: {e}")
+                _wait = _fb.fail(f"com_error: {e}")
                 self._read_ok = False
                 prev_data = None
                 ws        = None
                 xl        = None
             except Exception as e:
-                log.error(f"error: {e}")
+                _wait = _fb.fail(f"error: {e}")
                 self._read_ok = False
                 prev_data = None
                 ws        = None
@@ -902,8 +906,9 @@ class DashboardMonitor:
             _lp_n += 1; _lp_sum += _lp
             if _lp > _lp_max: _lp_max = _lp
 
-            self._wake.wait(timeout=0.05)
+            self._wake.wait(timeout=_wait)
             self._wake.clear()
+            _wait = 0.05
 
 
 monitor = DashboardMonitor()

@@ -16,7 +16,7 @@ import pywintypes
 _COM_BUSY = {-2147418111, -2147417846}
 
 from common import BASE_DIR, BOOK_NAME, _num, _colorscale_bg, _is_xl_error
-from common import EXCEL_LOCK
+from common import EXCEL_LOCK, FailBackoff
 from common import SSO_RANGE
 from logger import get_logger
 log = get_logger(__name__)
@@ -492,6 +492,8 @@ class SsoMonitor:
         _last_detail_ts = 0.0   # 상세범위(무거움)는 ~1초마다만 읽음
         _last_month_ts  = 0.0   # 월물 표는 MONTH_READ_SEC 마다만
         _cached_detail  = {}
+        _fb   = FailBackoff(log, "SSO")     # Excel 실패 시 대기 늘림 + 같은 오류 로그 억제
+        _wait = 0.05
 
         while True:
             if not self._running:
@@ -521,6 +523,7 @@ class SsoMonitor:
                 else:
                     data["detail"] = _cached_detail
                 self._read_ok = True
+                _fb.ok()
                 now_str = datetime.datetime.now().strftime("%H:%M:%S")
 
                 if prev_data is None:
@@ -578,18 +581,19 @@ class SsoMonitor:
                     self._wake.wait(timeout=0.5)
                     self._wake.clear()
                     continue
-                log.error(f"com_error: {e}")
+                _wait = _fb.fail(f"com_error: {e}")
                 self._read_ok = False
                 prev_data = None
                 ws        = None
             except Exception as e:
-                log.error(f"error: {e}")
+                _wait = _fb.fail(f"error: {e}")
                 self._read_ok = False
                 prev_data = None
                 ws        = None
 
-            self._wake.wait(timeout=0.05)
+            self._wake.wait(timeout=_wait)
             self._wake.clear()
+            _wait = 0.05
 
 
 monitor = SsoMonitor()

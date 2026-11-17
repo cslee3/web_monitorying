@@ -9,7 +9,8 @@ DART 스택(dividend/)과 KIND 스택(dividend_kind/)이 **똑같은 형태로 �
 
 저장 형태 규약
   컬럼      : COLUMNS(원천 18) + DERIVED(파생 2) = ALL_COLS(20). CSV·DB 동일 순서.
-  종목코드  : 'A' + 6자리, 선행 0 유지, **영문 보존**(예: A005930, A0039P0, AHKG210)
+  종목코드  : 숫자로만 된 코드만 'A' + 6자리(선행 0 유지, 예: A005930).
+              영문이 섞인 코드·임의 입력값은 손대지 않고 그대로 둔다(예: K2G01P, HKG210)
   날짜      : 'YYYY-MM-DD'  (배당기준일·이사회결의일)
   공시일시  : 'YYYY-MM-DD HH:MM' (시각을 아는 경우) 또는 'YYYY-MM-DD'.
               KIND 목록은 시분을 주고 DART 목록은 날짜만 준다 — **있는 정보는 버리지 않는다**.
@@ -226,16 +227,18 @@ CREATE TABLE IF NOT EXISTS {DB_TABLE} (
 
 # ── 값 정규화 ────────────────────────────────────────────────────────────────
 def to_ticker(code) -> str:
-    """종목코드 → 'A' + 6자리(선행 0 유지). 영문 포함 코드도 그대로 보존.
-    'A005930'/'005930'/'5930' → 'A005930',  '0039P'→'A00039P'? 아니라 '0039P0'→'A0039P0'.
+    """종목코드 → **숫자로만 된 코드일 때만** 'A' + 6자리(선행 0 유지).
+    '005930'/'5930'/'A005930' → 'A005930'.
+    숫자가 아닌 값('K2G01P', 'HKG210', '0039P0', 외부에서 임의로 넣은 값 등)은
+    앞뒤 공백만 지우고 **그대로** 둔다 — 예전처럼 'A'를 붙이거나 6자리로 자르지 않는다.
     빈값은 ''."""
-    s = str(code or "").strip().upper()
+    s = str(code or "").strip()
     if not s:
         return ""
-    if s.startswith("A"):
-        s = s[1:]
-    s = re.sub(r"[^0-9A-Z]", "", s)          # 공백·기호만 제거(영문 보존)
-    return f"A{s.zfill(6)[:6]}" if s else ""
+    digits = s[1:] if s[:1] in ("A", "a") else s
+    if digits.isdigit():                     # 숫자만 → A+6자리 (6자리 넘으면 자르지 않음)
+        return "A" + digits.zfill(6)
+    return s
 
 
 def bare_code(code) -> str:

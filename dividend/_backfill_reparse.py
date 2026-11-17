@@ -1,6 +1,5 @@
 import sys, os, importlib, time
-os.chdir(os.path.dirname(os.path.abspath(__file__)))   # 어디서 실행하든 이 폴더 기준
-sys.path.insert(0, os.getcwd())
+os.chdir(r"D:\OneDrive\web_monitor\dividend"); sys.path.insert(0, os.getcwd())
 import dividend_store as ds, dart_web as dw
 importlib.reload(dw)
 conn = ds.connect(); cur = conn.cursor()

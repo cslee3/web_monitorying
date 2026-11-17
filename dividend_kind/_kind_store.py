@@ -214,13 +214,9 @@ def collect(as_of=None, from_date=None, verbose=True):
 
 # %% ── 파생컬럼(MM/ARB/자회사) + CSV 내보내기 ───────────────────────────────
 def _ticker_A(code):
-    """종목코드 출력형식: 'A'+6자리(선행 0 유지). 'A005930' 형태. 빈값은 그대로.
-    종목코드에 영문이 섞인 종목도 있다(예: 매드업 A0039P0) → 숫자만 남기면 안 된다."""
-    s = str(code or "").strip().upper()
-    if s.startswith("A"):
-        s = s[1:]
-    s = re.sub(r"[^0-9A-Z]", "", s)          # 공백·기호만 제거(영문은 보존)
-    return f"A{s.zfill(6)[:6]}" if s else ""
+    """종목코드 출력형식 — 공통 모듈(dividend_record.to_ticker)과 같은 규칙.
+    숫자로만 된 코드만 'A'+6자리(선행 0 유지), 영문이 섞인 값은 그대로 둔다."""
+    return _dr.to_ticker(code)
 
 
 def _codes_for_year(year):

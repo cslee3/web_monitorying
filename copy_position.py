@@ -231,6 +231,20 @@ def shutdown(pause_monitors=None, dry_run=False, force=False, verbose=True, log=
 
     steps, ok = [], True
 
+    def _pause(wait=True):
+        if pause_monitors is not None:
+            try:
+                pause_monitors()
+                steps.append("② 모니터 정지")
+            except Exception as e:             # noqa: BLE001
+                steps.append(f"② 모니터 정지 실패 — {e}")
+            say(steps[-1])
+            if wait and not dry_run:
+                time.sleep(RELEASE_WAIT_SEC)   # 리더가 ws 참조를 놓을 시간
+        else:
+            steps.append("② 모니터 정지 생략(핸들 없음)")
+            say(steps[-1])
+
     # ① Copy Position
     try:
         n, msg = copy_position(dry_run=dry_run, force=force, verbose=False)
@@ -240,24 +254,19 @@ def shutdown(pause_monitors=None, dry_run=False, force=False, verbose=True, log=
             steps.append(f"① 복사 {msg}")
     except Exception as e:                     # noqa: BLE001
         ok = False
-        steps.append(f"① 복사 실패 — {e}")
-        say(steps[-1])
-        return ok, steps                        # 복사가 안 됐으면 Excel 을 닫지 않는다
+        fail = f"① 복사 실패 — {e}"
+        steps.append(fail)
+        say(fail)
+        # 복사가 안 됐으면 Excel 은 닫지 않지만 **모니터는 멈춘다**.
+        # Excel 이 이미 닫힌 채로 남겨 두면 리더가 밤새 재접속을 시도하며 로그를
+        # 하루 ~200MB 씩 쌓았다(2026-10-23·10-29·11-06·11-10). 장은 끝났으니 멈춰도 된다.
+        _pause(wait=False)
+        steps.append(fail)                      # 호출부가 steps[-1] 로 실패 사유를 남긴다
+        return ok, steps
     say(steps[-1])
 
     # ② 모니터 정지 — Excel COM 참조를 놓게 한다
-    if pause_monitors is not None:
-        try:
-            pause_monitors()
-            steps.append("② 모니터 정지")
-        except Exception as e:                 # noqa: BLE001
-            steps.append(f"② 모니터 정지 실패 — {e}")
-        say(steps[-1])
-        if not dry_run:
-            time.sleep(RELEASE_WAIT_SEC)       # 리더가 ws 참조를 놓을 시간
-    else:
-        steps.append("② 모니터 정지 생략(핸들 없음)")
-        say(steps[-1])
+    _pause()
 
     # ③ 저장 후 Excel 종료
     if not QUIT_EXCEL:

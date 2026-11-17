@@ -54,6 +54,40 @@ def grid_row(excel_row):
 EXCEL_LOCK = threading.RLock()
 
 
+# ── Excel 읽기 실패 시 백오프 + 같은 오류 로그 억제 ──────────────────────────
+# Excel 이 닫히면 리더가 0.05초마다 실패해 밤새 초당 ~40줄씩 쌓였다
+# (2026-10-23·10-29·11-06·11-10 하루 로그 ~200MB). 연속 실패할수록 대기를 늘리고,
+# 같은 오류는 REPEAT_SEC 에 한 번만 남긴다. 다시 읽히면 '복구' 한 줄을 남긴다.
+class FailBackoff:
+    MAX_WAIT   = 5.0     # 연속 실패 시 최대 대기(초)
+    REPEAT_SEC = 60.0    # 같은 오류를 다시 남기는 간격(초)
+
+    def __init__(self, log, name):
+        self.log, self.name = log, name
+        self.n = 0                       # 연속 실패 횟수
+        self._last_msg, self._last_ts, self._muted = None, 0.0, 0
+
+    def fail(self, msg):
+        """실패 1회 기록 → 다음 시도까지 기다릴 초를 돌려준다."""
+        import time
+        self.n += 1
+        now = time.time()
+        if msg != self._last_msg or now - self._last_ts >= self.REPEAT_SEC:
+            extra = f" (같은 오류 {self._muted}회 생략)" if self._muted else ""
+            self.log.error(f"{msg}{extra}")
+            self._last_msg, self._last_ts, self._muted = msg, now, 0
+        else:
+            self._muted += 1
+        # 첫 실패는 바로 재시도(일시적 오류가 대부분), 그다음부터 0.5초씩 늘려 MAX_WAIT 까지
+        return 0.05 if self.n <= 1 else min(self.MAX_WAIT, 0.5 * (self.n - 1))
+
+    def ok(self):
+        """읽기 성공 — 오래 실패하다 붙었으면 한 줄 남기고 횟수 초기화."""
+        if self.n >= 3:
+            self.log.warning(f"{self.name}: Excel 읽기 복구 (연속 {self.n}회 실패 후)")
+        self.n = 0
+
+
 # ── 주식 호가 틱 단위 (KRX 기준, STOCK 타입) ──────────────────────────────
 # 출처: workspace_ref/XCommon/XLibraries.h getHoga()
 # (price_from, price_to, tick) — price_to는 미만(exclusive)
