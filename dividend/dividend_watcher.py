@@ -184,6 +184,17 @@ def watch():
         except Exception as e:                       # noqa: BLE001
             print(f"[{_ts()}] ! CSV→DB 재구성 실패 — {e}")
 
+    # ── 손으로 넣은 행(manual) 표시 — 수집 시작점·중복확인·정정반영에서 모두 무시된다 ──
+    if db_ok:
+        try:
+            man = ds.manual_rows()
+            print(f"[{_ts()}] 수동 입력(manual) {len(man)}건 — 업데이트에서 무시")
+            for a, d, name, code, dps, rec in man:
+                print(f"            · {d}  {name}({code or '-'})  주당 {dps or '-'}  "
+                      f"기준일 {rec or '-'}  [{a}]")
+        except Exception as e:                       # noqa: BLE001
+            print(f"[{_ts()}] ! 수동 입력 조회 실패 — {e}")
+
     if db_ok and dart_ok:
         print(f"[{_ts()}] 연결 정상 — 폴링을 시작합니다.\n")
     else:

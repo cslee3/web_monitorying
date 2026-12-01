@@ -99,6 +99,7 @@ def migrate_schema(cur, conn, verbose=True):
         "dividend_yield": "VARCHAR(50)","total_amount": "VARCHAR(50)",
         "board_date": "VARCHAR(30)",    "source_url": "VARCHAR(1000)",
         "category": "VARCHAR(10)",      "is_subsidiary": "VARCHAR(5)",
+        "manual": "VARCHAR(5)",
     }
     for k in kor:
         eng = _dr.FIELD_MAP[k]
@@ -121,6 +122,7 @@ def update_db(df, backup=True, year=None):
                          password=DB_PASSWORD, database=DB_NAME, charset="utf8mb4")
     cur = conn.cursor()
     cur.execute(_CREATE_SQL)
+    _dr.ensure_columns(cur)            # 예전 테이블이면 manual 컬럼 추가
     migrate_schema(cur, conn)          # 기존 한글 컬럼 테이블이면 영문으로 전환
 
     cur.execute(f"SELECT COUNT(*) FROM {DB_TABLE}")

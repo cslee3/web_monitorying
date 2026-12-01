@@ -324,7 +324,7 @@ DIVIDEND_COLS = [
     "acptno", "disclosed_at", "corp_name", "stock_code", "market", "dividend_type", "dps_common",
     "record_date", "dividend_class", "title", "filer", "dps_preferred", "stock_div_ratio",
     "dividend_yield", "total_amount", "board_date", "source_url", "collected_at",
-    "category", "is_subsidiary",
+    "category", "is_subsidiary", "manual",
 ]
 
 
@@ -352,12 +352,16 @@ def init_dividend(cur, conn):
         collected_at      VARCHAR(30),
         category             VARCHAR(10),
         is_subsidiary       VARCHAR(5),
+        manual              VARCHAR(5),
         UNIQUE KEY uk_acptno (acptno),
         INDEX idx_code  (stock_code),
         INDEX idx_date  (disclosed_at),
         INDEX idx_gubun (category)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     """)
+    cur.execute("SHOW COLUMNS FROM dividend")             # 예전 테이블이면 manual 컬럼 추가
+    if "manual" not in {r[0] for r in cur.fetchall()}:
+        cur.execute("ALTER TABLE dividend ADD COLUMN manual VARCHAR(5)")
 
     if not os.path.exists(DIVIDEND_CSV):
         print(f"dividend 테이블 준비 완료 (초기 데이터 없음: {DIVIDEND_CSV} 없음)")
@@ -405,12 +409,13 @@ if __name__ == "__main__":
 
     # ── 사용자 권한 부여 (필요할 때 주석 해제) ──────────────────────────────
     # user = "root"
-    # host = "10.115.31.107"                   # 접속 허용할 클라이언트 IP
-    # cur.execute(f"CREATE USER IF NOT EXISTS '{user}'@'{host}' IDENTIFIED BY ''")
-    # cur.execute(f"GRANT ALL PRIVILEGES ON *.* TO '{user}'@'{host}' WITH GRANT OPTION")
+    # hosts = ["10.115.31.107", "10.115.31.105"]   # 접속 허용할 클라이언트 IP
+    # for host in hosts:
+    #     cur.execute(f"CREATE USER IF NOT EXISTS '{user}'@'{host}' IDENTIFIED BY ''")
+    #     cur.execute(f"GRANT ALL PRIVILEGES ON *.* TO '{user}'@'{host}' WITH GRANT OPTION")
+    #     print(f"권한 부여 완료: {user}@{host}")
     # cur.execute("FLUSH PRIVILEGES")
     # conn.commit()
-    # print(f"권한 부여 완료: {user}@{host}")
     # ────────────────────────────────────────────────────────────────────────
 
     init_position(cur, conn)

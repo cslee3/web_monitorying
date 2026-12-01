@@ -8,7 +8,9 @@ DART 스택(dividend/)과 KIND 스택(dividend_kind/)이 **똑같은 형태로 �
   · KIND : _kind_store.py     — 한 번에 크게 채울 때(백필/대량 수집)
 
 저장 형태 규약
-  컬럼      : COLUMNS(원천 18) + DERIVED(파생 2) = ALL_COLS(20). CSV·DB 동일 순서.
+  컬럼      : COLUMNS(원천 18) + DERIVED(파생 3) = ALL_COLS(21). CSV·DB 동일 순서.
+  manual    : 손으로 넣은 행이면 'Y', 수집한 행은 'N'. 원문URL(source_url)이 비어 있으면 자동으로 Y.
+              워처의 조회 시작점(워터마크)은 manual 행을 세지 않는다.
   종목코드  : 숫자로만 된 코드만 'A' + 6자리(선행 0 유지, 예: A005930).
               영문이 섞인 코드·임의 입력값은 손대지 않고 그대로 둔다(예: K2G01P, HKG210)
   날짜      : 'YYYY-MM-DD'  (배당기준일·이사회결의일)
@@ -47,6 +49,7 @@ FIELD_MAP = {                      # 한글 원천 필드명 → 영문 컬럼�
     "collected_at":    "collected_at",     # 수집 시각
     "구분":            "category",         # MM / ARB / (빈값)
     "자회사공시":       "is_subsidiary",    # Y / (빈값)
+    "수동":            "manual",           # Y = 손으로 넣은 행 / N = 수집
 }
 ENG2KOR = {v: k for k, v in FIELD_MAP.items()}
 
@@ -57,11 +60,11 @@ _KOR_COLUMNS = [
     "주당배당금_종류", "주식배당_보통주", "시가배당율_보통", "배당금총액",
     "이사회결의일", "원문URL", "collected_at",
 ]
-_KOR_DERIVED = ["구분", "자회사공시"]
+_KOR_DERIVED = ["구분", "자회사공시", "수동"]
 
 COLUMNS  = [FIELD_MAP[k] for k in _KOR_COLUMNS]     # 원천 18
-DERIVED  = [FIELD_MAP[k] for k in _KOR_DERIVED]     # 파생 2 (MM/ARB · 자회사)
-ALL_COLS = COLUMNS + DERIVED                        # 총 20
+DERIVED  = [FIELD_MAP[k] for k in _KOR_DERIVED]     # 파생 3 (MM/ARB · 자회사 · 수동)
+ALL_COLS = COLUMNS + DERIVED                        # 총 21
 
 # 본문 상세에서 가져오는 필드(목록이 아니라 detail 파서 결과에서 채움) — 크롤러의 한글 키
 DETAIL_FIELDS = [
@@ -217,6 +220,7 @@ CREATE TABLE IF NOT EXISTS {DB_TABLE} (
     collected_at    VARCHAR(30),                -- 수집시각
     category        VARCHAR(10),                -- MM / ARB
     is_subsidiary   VARCHAR(5),                 -- 자회사 대신공시 Y
+    manual          VARCHAR(5),                 -- 손으로 넣은 행 Y
     UNIQUE KEY uk_acptno (acptno),
     INDEX idx_code (stock_code),
     INDEX idx_date (disclosed_at),
@@ -349,6 +353,7 @@ def build_record(listing_row, detail, collected_at, ticker=None):
 
     rec["category"], rec["is_subsidiary"] = classify(
         rec["stock_code"], rec["disclosed_at"], rec["title"])
+    rec["manual"] = "N"                               # 크롤러가 만든 행 = 수집
     return {c: rec.get(c) for c in ALL_COLS}          # 컬럼 순서 고정
 
 
@@ -359,11 +364,30 @@ def to_english_columns(df):
     return df.rename(columns=ren) if ren else df
 
 
+def manual_flag(manual, source_url):
+    """manual 컬럼 값. 이미 Y 로 표시했거나 원문URL 이 없으면(= 손으로 넣은 행) 'Y', 나머지는 'N'."""
+    if str(manual or "").strip().upper() == "Y":
+        return "Y"
+    u = "" if source_url is None else str(source_url).strip()
+    return "N" if u and u.lower() != "nan" else "Y"
+
+
+def ensure_columns(cur):
+    """예전 스키마(manual 없음)인 dividend 테이블에 manual 컬럼을 붙인다. 붙였으면 True."""
+    cur.execute(f"SHOW COLUMNS FROM {DB_TABLE}")
+    have = {r[0] for r in cur.fetchall()}
+    if "manual" in have:
+        return False
+    cur.execute(f"ALTER TABLE {DB_TABLE} ADD COLUMN manual VARCHAR(5)")
+    return True
+
+
 def normalize_df(df):
     """이미 수집된 DataFrame 을 공통 형태로 정규화(컬럼 순서·종목코드·날짜·파생컬럼).
     CSV 재작성이나 과거 데이터 마이그레이션에 사용. 한글 헤더도 자동 변환."""
     import pandas as pd                      # 지연 임포트(수집 경로에선 불필요)
-    df = to_english_columns(df).reindex(columns=ALL_COLS).copy()
+    # 빈값(NaN)을 먼저 "" 로 — 그대로 두면 날짜 정규화가 문자열 "nan" 을 만든다
+    df = to_english_columns(df).reindex(columns=ALL_COLS).fillna("").copy()
     df["stock_code"]   = df["stock_code"].map(to_ticker)
     df["disclosed_at"] = df["disclosed_at"].map(lambda v: norm_dt(v) or "")   # 시각 보존
     for c in ("record_date", "board_date"):
@@ -373,4 +397,5 @@ def normalize_df(df):
         g, s = classify(r["stock_code"], r["disclosed_at"], r["title"])
         cats.append(g or ""); subs.append(s or "")
     df["category"], df["is_subsidiary"] = cats, subs
+    df["manual"] = [manual_flag(m, u) for m, u in zip(df["manual"], df["source_url"])]
     return df.fillna("")

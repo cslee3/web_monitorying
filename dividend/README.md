@@ -31,6 +31,10 @@
 | 18 | `collected_at` | 수집시각 | `YYYY-MM-DD HH:MM:SS` |
 | 19 | `category` | 구분 | `MM`(의무대상) / `ARB`(차익거래) / 빈값 |
 | 20 | `is_subsidiary` | 자회사공시 | `Y` / 빈값 |
+| 21 | `manual` | 수동 | `Y` = 손으로 넣은 행 / `N` = 수집. 원문URL이 비어 있으면 자동으로 `Y` |
+
+> 워처는 DB의 가장 최신 공시일시부터 오늘까지만 DART를 조회한다. 이 시작점을 셀 때
+> `manual='Y'` 행과 오늘 이후 날짜는 뺀다. 수동 행에 미래 날짜를 넣어도 수집이 멈추지 않는다.
 
 > 크롤러(`dart_web.py`, `_kind_dividend.py`)는 **한글 키**로 값을 돌려준다.
 > `dividend_record.build_record()` 가 번역 경계 역할을 하며, 저장은 항상 영문 컬럼이다.

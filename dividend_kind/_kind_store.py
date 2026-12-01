@@ -127,9 +127,14 @@ def load_data(path=CSV_PATH):
         df = pd.read_csv(path, dtype=str, keep_default_na=False)
     except Exception:                       # noqa: BLE001 (열려있음 등)
         return pd.DataFrame(columns=COLUMNS), None
+    man = df["manual"] if "manual" in df.columns else pd.Series([""] * len(df))
     df = df.reindex(columns=COLUMNS)        # 파생컬럼 제외, 순서 정렬
+    # 시작점(최신 공시일시)은 손으로 넣은 행·오늘 이후 날짜를 빼고 센다
+    #  (미래 날짜 수동 행이 있으면 조회 구간이 뒤집혀 새 공시를 못 잡는다)
+    today_end = dt.date.today().strftime("%Y-%m-%d") + " 23:59:59"
+    is_man = [_dr.manual_flag(m, u) == "Y" for m, u in zip(man, df["source_url"])]
     ser = df["disclosed_at"].astype(str)
-    ser = ser[ser.str.strip() != ""]
+    ser = ser[(ser.str.strip() != "") & (ser <= today_end) & ~pd.Series(is_man, index=df.index)]
     wm = ser.max() if len(ser) else None
     return df, wm
 
@@ -257,6 +262,9 @@ def add_category(df):
         cats.append("ARB" if code_d in arb else ("MM" if code_d in mm else ""))
     df["category"] = cats
     df["is_subsidiary"] = ["Y" if s else "" for s in is_sub]
+    df["manual"] = [_dr.manual_flag(m, u) for m, u in zip(
+        df["manual"] if "manual" in df.columns else [""] * len(df),
+        df["source_url"] if "source_url" in df.columns else [""] * len(df))]
     df["stock_code"] = df["stock_code"].map(_ticker_A)   # 출력형식 A+6자리(선행 0 유지)
     return df
 

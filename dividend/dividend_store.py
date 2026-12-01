@@ -46,7 +46,7 @@ DECISION_KEYWORDS = ("배당 결정", "배당결정", "금전배당", "주식배
 # ↓ 컬럼·제외키워드는 공통 모듈(dividend_record) 정의를 그대로 쓴다 — KIND 스택과 동일 보장
 EXCLUDE_KEYWORDS = _dr.EXCLUDE_KEYWORDS
 COLUMNS     = _dr.COLUMNS
-INSERT_COLS = _dr.ALL_COLS          # 원천 18 + 파생 2(구분·자회사공시)
+INSERT_COLS = _dr.ALL_COLS          # 원천 18 + 파생 3(구분·자회사공시·수동)
 
 
 # %% ────────────────────────────────────────────────────────────────────────
@@ -62,15 +62,24 @@ def connect():
                           password=DB_PASSWORD, database=DB_NAME, charset="utf8mb4")
     cur = conn.cursor()
     cur.execute(_CREATE_SQL)
+    _dr.ensure_columns(cur)              # 예전 테이블이면 manual 컬럼 추가
     conn.commit()
     cur.close()
     return conn
 
 
 def get_watermark(conn):
-    """저장된 공시 중 가장 최신 공시일시(문자열) 또는 None."""
+    """DART에서 수집한 공시 중 가장 최신 공시일시(문자열) 또는 None.
+
+    손으로 넣은 행(manual='Y', 또는 원문URL 이 빈 행)은 빼고 센다.
+    오늘보다 뒤인 공시일시도 뺀다. 수동 행에 미래 날짜(예: 2026-12-30)가 들어가면
+    조회 구간이 '12/30 ~ 오늘'로 뒤집혀 새 공시를 하나도 못 잡는다(2026-11-13~ 사례)."""
+    today_end = dt.date.today().strftime("%Y-%m-%d") + " 23:59:59"
     cur = conn.cursor()
-    cur.execute("SELECT MAX(disclosed_at) FROM dividend")
+    cur.execute("SELECT MAX(disclosed_at) FROM dividend "
+                "WHERE COALESCE(manual, '') <> 'Y' "
+                "AND COALESCE(source_url, '') <> '' "
+                "AND disclosed_at <= %s", (today_end,))
     row = cur.fetchone()
     cur.close()
     return row[0] if row and row[0] else None
@@ -115,12 +124,18 @@ def _minus_business_days(d, n):
     return cur
 
 
+_NOT_MANUAL = "COALESCE(manual, '') <> 'Y' AND COALESCE(source_url, '') <> ''"
+
+
 def existing_acptnos(conn, since=None):
+    """이미 수집한 접수번호. 손으로 넣은 행(manual)은 무시한다 —
+    수동 행 번호가 실제 DART 번호와 겹쳐도 진짜 공시를 '이미 있음'으로 건너뛰지 않게."""
     cur = conn.cursor()
     if since:
-        cur.execute("SELECT acptno FROM dividend WHERE disclosed_at >= %s", (since,))
+        cur.execute(f"SELECT acptno FROM dividend WHERE {_NOT_MANUAL} AND disclosed_at >= %s",
+                    (since,))
     else:
-        cur.execute("SELECT acptno FROM dividend")
+        cur.execute(f"SELECT acptno FROM dividend WHERE {_NOT_MANUAL}")
     out = {r[0] for r in cur.fetchall()}
     cur.close()
     return out
@@ -136,6 +151,19 @@ def rows_since(collected_at):
         "dps_common,stock_div_ratio,record_date "
         "FROM dividend WHERE collected_at >= %s ORDER BY disclosed_at DESC",
         (collected_at,))
+    out = cur.fetchall()
+    cur.close()
+    conn.close()
+    return out
+
+
+def manual_rows():
+    """손으로 넣은 행(manual='Y' 또는 원문URL 없음) 목록 — 워처 기동 시 표시용.
+    반환 컬럼: acptno,공시일시,회사명,종목코드,주당배당금,배당기준일."""
+    conn = connect()
+    cur = conn.cursor()
+    cur.execute(f"SELECT acptno,disclosed_at,corp_name,stock_code,dps_common,record_date "
+                f"FROM dividend WHERE NOT ({_NOT_MANUAL}) ORDER BY disclosed_at DESC")
     out = cur.fetchall()
     cur.close()
     conn.close()
@@ -243,6 +271,8 @@ def update(
         from_date = _minus_business_days(base, buffer_bdays).strftime("%Y-%m-%d")
     else:
         from_date = kd._norm_date(start_date)
+    if from_date > to_date:                            # 뒤집힌 구간이면 오늘 하루라도 본다
+        from_date = to_date
 
     if verbose:
         print(f"[update] 워터마크 DB={db_wm or '(없음)'} · CSV={csv_wm or '(없음)'} "
@@ -284,6 +314,11 @@ def update(
             detail = {}
         # 공통 저장형태로 생성 (KIND 스택과 동일 — dividend_record.build_record)
         rec = _dr.build_record(r, detail, now)
+        # 같은 접수번호의 수동 행이 있으면 진짜 공시로 바꾼다(UNIQUE 라 그대로면 무시됨)
+        cur.execute(f"DELETE FROM dividend WHERE acptno=%s AND NOT ({_NOT_MANUAL})",
+                    (rec["acptno"],))
+        if cur.rowcount and verbose:
+            print(f"   ! 수동 행 {rec['acptno']} 를 같은 번호의 DART 공시({r['회사명']})로 교체")
         cur.execute(ins_sql, [rec[c] for c in INSERT_COLS])
         inserted += cur.rowcount
         if verbose and (i % 10 == 0 or i == len(todo)):
@@ -313,12 +348,12 @@ def to_dataframe(order="disclosed_at DESC"):
     direction = parts[1] if len(parts) > 1 else ""
     conn = connect()
     cur = conn.cursor()
-    cur.execute(f"SELECT {','.join('`'+c+'`' for c in COLUMNS)} FROM dividend "
+    cur.execute(f"SELECT {','.join('`'+c+'`' for c in INSERT_COLS)} FROM dividend "
                 f"ORDER BY `{col}` {direction}")
     rows = cur.fetchall()
     cur.close()
     conn.close()
-    return pd.DataFrame(rows, columns=COLUMNS)
+    return pd.DataFrame(rows, columns=INSERT_COLS)
 
 
 def apply_amendments(conn=None, verbose=True):
@@ -334,7 +369,9 @@ def apply_amendments(conn=None, verbose=True):
     own = conn is None
     if own:
         conn = connect()
-    plan = _dr.amend_plan(to_dataframe())
+    df = to_dataframe()
+    df = df[df["manual"].fillna("").ne("Y") & df["source_url"].fillna("").ne("")]
+    plan = _dr.amend_plan(df)                        # 손으로 넣은 행은 정정 판정에서 뺀다
     if not plan:
         if own:
             conn.close()
