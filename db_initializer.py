@@ -409,13 +409,12 @@ if __name__ == "__main__":
 
     # ── 사용자 권한 부여 (필요할 때 주석 해제) ──────────────────────────────
     # user = "root"
-    # hosts = ["10.115.31.107", "10.115.31.105"]   # 접속 허용할 클라이언트 IP
-    # for host in hosts:
-    #     cur.execute(f"CREATE USER IF NOT EXISTS '{user}'@'{host}' IDENTIFIED BY ''")
-    #     cur.execute(f"GRANT ALL PRIVILEGES ON *.* TO '{user}'@'{host}' WITH GRANT OPTION")
-    #     print(f"권한 부여 완료: {user}@{host}")
+    # host = "10.115.31.105"                   # 접속 허용할 클라이언트 IP
+    # cur.execute(f"CREATE USER IF NOT EXISTS '{user}'@'{host}' IDENTIFIED BY ''")
+    # cur.execute(f"GRANT ALL PRIVILEGES ON *.* TO '{user}'@'{host}' WITH GRANT OPTION")
     # cur.execute("FLUSH PRIVILEGES")
     # conn.commit()
+    # print(f"권한 부여 완료: {user}@{host}")
     # ────────────────────────────────────────────────────────────────────────
 
     init_position(cur, conn)
